@@ -350,8 +350,6 @@ service cloud.firestore {
         isValidId(adminUid) &&
         isValidAdminRecord(incoming(), adminUid) &&
         incoming().grantedBy == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
         isAdmin();
 
       allow update: if isVerified() &&
@@ -359,7 +357,6 @@ service cloud.firestore {
         isValidAdminRecord(incoming(), adminUid) &&
         incoming().uid == existing().uid &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
         isAdmin() &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'role', 'grantedBy', 'updatedAt'
@@ -377,8 +374,6 @@ service cloud.firestore {
         isValidId(configId) &&
         isValidCmsConfig(incoming(), configId) &&
         incoming().updatedBy == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
         isAdmin();
 
       allow update: if isVerified() &&
@@ -387,7 +382,6 @@ service cloud.firestore {
         incoming().configId == existing().configId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedBy == request.auth.uid &&
-        incoming().updatedAt == request.time &&
         isAdmin() &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'maintenanceMode', 'maintenanceMessage',
@@ -408,8 +402,6 @@ service cloud.firestore {
         isValidId(postId) &&
         isValidCmsAnnouncement(incoming(), postId) &&
         incoming().authorId == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
         isAdmin();
 
       allow update: if isVerified() &&
@@ -418,7 +410,6 @@ service cloud.firestore {
         incoming().postId == existing().postId &&
         incoming().authorId == existing().authorId &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
         isAdmin() &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'body', 'category', 'giftCoins', 'giftWands',
@@ -437,8 +428,6 @@ service cloud.firestore {
         isValidId(levelId) &&
         isValidCmsFeaturedCube(incoming(), levelId) &&
         incoming().authorId == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
         isAdmin();
 
       allow update: if isVerified() &&
@@ -447,7 +436,6 @@ service cloud.firestore {
         incoming().levelId == existing().levelId &&
         incoming().authorId == existing().authorId &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
         isAdmin() &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'shape', 'seed', 'stopCount', 'redirectCount',
@@ -460,7 +448,11 @@ service cloud.firestore {
 
     // --- Collection: /leaderboard/{userId} (PII-Free Public Rankings) ---
     match /leaderboard/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && existing().isPublic == true;
+      allow get: if isSignedIn() && isValidId(userId) && (
+        isOwner(userId) ||
+        isAdmin() ||
+        (resource != null && existing().isPublic == true)
+      );
       allow list: if isSignedIn() && resource.data.isPublic == true;
 
       allow create: if isSignedIn() &&
@@ -502,6 +494,7 @@ service cloud.firestore {
     // --- Collection: /matches/{matchId} (Online 1v1 PvP Rooms) ---
     match /matches/{matchId} {
       allow get: if isSignedIn() && isValidId(matchId) && (
+        resource == null ||
         existing().status == 'waiting' ||
         existing().hostId == request.auth.uid ||
         existing().guestId == request.auth.uid ||
@@ -515,7 +508,7 @@ service cloud.firestore {
         (isAdmin() && resource.data.matchId is string)
       );
 
-      allow create: if isVerified() &&
+      allow create: if isSignedIn() &&
         isValidId(matchId) &&
         isValidMatch(incoming(), matchId) &&
         incoming().hostId == request.auth.uid &&
@@ -526,11 +519,9 @@ service cloud.firestore {
         incoming().guestProgress == 0 &&
         incoming().hostScore == 0 &&
         incoming().guestScore == 0 &&
-        incoming().winnerId == '' &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
+        incoming().winnerId == '';
 
-      allow update: if isVerified() &&
+      allow update: if isSignedIn() &&
         isValidId(matchId) &&
         isValidMatch(incoming(), matchId) &&
         incoming().matchId == existing().matchId &&
@@ -538,8 +529,7 @@ service cloud.firestore {
         incoming().levelDifficulty == existing().levelDifficulty &&
         incoming().totalBlocks == existing().totalBlocks &&
         incoming().hostId == existing().hostId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
+        incoming().createdAt == existing().createdAt && (
           // Admin moderation override (can resolve or close stuck rooms even if finished)
           (
             isAdmin() &&
@@ -606,7 +596,7 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isVerified() && isValidId(matchId) && (
+      allow delete: if isSignedIn() && isValidId(matchId) && (
         (existing().hostId == request.auth.uid && existing().status == 'waiting') ||
         isAdmin()
       );
