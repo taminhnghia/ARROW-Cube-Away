@@ -14,23 +14,31 @@ import {
   Sun,
   Moon,
   RefreshCw,
+  ShieldCheck,
+  Layers,
+  BellRing,
 } from 'lucide-react';
 import { Translations } from '../i18n/translations';
-import { Language, PlayerState, ThemeMode } from '../types/game';
+import { CubeOpacityMode, Language, PlayerState, ThemeMode } from '../types/game';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface SettingsModalProps {
   t: Translations;
   player: PlayerState;
   isSignedIn: boolean;
+  isAdmin?: boolean;
   isOnline: boolean;
   syncing: boolean;
   onSignIn: () => void;
   onSignOut: () => void;
   onSyncNow: () => void;
+  onOpenAdmin?: () => void;
   onUpdateDisplayName: (name: string) => void;
   onChangeLanguage: (lang: Language) => void;
   onChangeTheme: (theme: ThemeMode) => void;
+  onChangeCubeOpacity: (opacity: CubeOpacityMode) => void;
+  onToggleReminders: () => Promise<boolean>;
+  onSendTestNotification: () => Promise<boolean>;
   onToggleSound: () => void;
   onCycleMusicStyle: () => void;
   onToggleHaptics: () => void;
@@ -51,14 +59,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   t,
   player,
   isSignedIn,
+  isAdmin = false,
   isOnline,
   syncing,
   onSignIn,
   onSignOut,
   onSyncNow,
+  onOpenAdmin,
   onUpdateDisplayName,
   onChangeLanguage,
   onChangeTheme,
+  onChangeCubeOpacity,
+  onToggleReminders,
+  onSendTestNotification,
   onToggleSound,
   onCycleMusicStyle,
   onToggleHaptics,
@@ -130,7 +143,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {player.displayName}
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {isSignedIn ? t.cloudSynced : t.localMode}
+                      {isSignedIn
+                        ? `Đồng bộ đa nền tảng · ${player.lastActivePlatform || 'Cloud'}`
+                        : 'Chưa đăng nhập — Đăng nhập để lưu tiến độ trên mọi thiết bị'}
                     </p>
                   </div>
                 </div>
@@ -180,6 +195,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {t.saveName}
                 </button>
               </form>
+
+              {isAdmin && onOpenAdmin && (
+                <button
+                  type="button"
+                  onClick={onOpenAdmin}
+                  className="flex w-full items-center justify-between gap-2 rounded-xl bg-indigo-600 px-3.5 py-2.5 text-xs font-bold text-white hover:bg-indigo-700 transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <ShieldCheck className="h-4 w-4 shrink-0" />
+                    <span>Mở Admin CMS &amp; Quản lý người dùng</span>
+                  </span>
+                  <span className="rounded-md bg-white/20 px-1.5 py-0.5 text-[10px] font-extrabold">
+                    ADMIN
+                  </span>
+                </button>
+              )}
             </div>
           </section>
 
@@ -233,6 +264,86 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <Moon className="h-4 w-4" />
                 <span>{t.themeDark}</span>
               </button>
+            </div>
+          </section>
+
+          {/* 3B. 3D Cube Transparency Comfort Mode */}
+          <section className="space-y-2.5">
+            <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+              <Layers className="h-3.5 w-3.5" />
+              <span>Độ trong suốt khối 3D</span>
+            </h3>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { id: 'frosted' as const, label: 'Mờ nhẹ (Chuẩn)' },
+                  { id: 'solid' as const, label: 'Đục 100%' },
+                  { id: 'crystal' as const, label: 'Pha lê trong' },
+                ]
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangeCubeOpacity(opt.id)}
+                  className={`rounded-lg border py-2 px-2 text-xs font-semibold transition-colors cursor-pointer ${
+                    player.cubeOpacityMode === opt.id
+                      ? 'border-blue-600 bg-blue-600 text-white'
+                      : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </section>
+
+          {/* 3C. Game Reminder Notifications */}
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 px-3.5 py-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <BellRing className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                    Thông báo nhắc chơi &amp; Điểm danh
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Nhắc lúc {String(player.reminderHour ?? 19).padStart(2, '0')}:00 hằng ngày &amp; khi đầy Tim
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {player.remindersEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void onSendTestNotification().then((ok) => {
+                        setStatusMsg(ok ? 'Đã gửi thông báo thử!' : 'Hãy cấp quyền thông báo cho trình duyệt.');
+                        window.setTimeout(() => setStatusMsg(null), 2600);
+                      });
+                    }}
+                    className="rounded-lg border border-blue-200 dark:border-blue-800 px-2 py-1 text-[11px] font-bold text-blue-600 dark:text-blue-400 cursor-pointer"
+                  >
+                    Thử
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void onToggleReminders();
+                  }}
+                  role="switch"
+                  aria-checked={player.remindersEnabled}
+                  className={`relative h-6 w-11 rounded-full transition-colors cursor-pointer ${
+                    player.remindersEnabled ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`block h-5 w-5 translate-y-0.5 rounded-full bg-white shadow transition-transform ${
+                      player.remindersEnabled ? 'translate-x-5' : 'translate-x-0.5'
+                    }`}
+                  />
+                </button>
+              </div>
             </div>
           </section>
 

@@ -1,24 +1,37 @@
-# Arrow Puzzle 3D — Security Specification (Phase 0)
+# Arrow Puzzle 3D — Security Specification (Phase 0: User Management & Admin CMS)
 
 ## 1. Data Invariants
-1. **Owner-Isolated Cloud Saves (`/users/{userId}`)**: A user profile can only be read, created, updated, or deleted by the authenticated, email-verified user whose `request.auth.uid == userId`. No `list` queries are permitted on `/users`.
-2. **PII-Free Public Leaderboard (`/leaderboard/{userId}`)**: Leaderboard documents contain zero PII (no emails, phones, addresses). Only authenticated users can read entries where `isPublic == true`, and only the owner (`uid == request.auth.uid`) can write their own record.
-3. **PvP Match Integrity (`/matches/{matchId}`)**:
-   - Only a verified user can create a match with `hostId == request.auth.uid`, `status == 'waiting'`, `guestId == ''`, and `winnerId == ''`.
-   - Terminal State Lock: Once `status == 'finished'`, no further updates are permitted.
-   - Tiered Action Updates: Guests can only join `waiting` rooms (cannot overwrite `hostId` or `seed`). During `playing`, the host can only update `hostProgress`/`hostScore`/`status`/`winnerId`, and the guest can only update `guestProgress`/`guestScore`/`status`/`winnerId`.
-4. **Temporal & Volumetric Integrity**: All `createdAt`/`updatedAt` timestamps must match `request.time`. All strings and arrays have strict `.size()` bounds. All document IDs match `^[a-zA-Z0-9_\-]+$`.
+1. **Zero-Trust RBAC (`isAdmin()`)**:
+   - Bootstrapped Super Admin is verified strictly via `request.auth != null && request.auth.token.email_verified == true && request.auth.token.email == 'taminhnghia.com@gmail.com'`.
+   - Delegated Admins are verified via `exists(/databases/$(database)/documents/admins/$(request.auth.uid))` combined with `email_verified == true`.
+   - Client claims are NEVER trusted. Regular users can NEVER self-assign `role`, `accountStatus`, `banReason`, or `adminNote`.
+2. **Owner-Isolated & Admin-Managed Users (`/users/{userId}`)**:
+   - A regular verified user can only `get`, `create`, `update`, and `delete` their own `/users/{userId}` document, and can NEVER set or mutate admin-only fields (`role`, `accountStatus`, `banReason`, `adminNote`).
+   - Verified Admins can `get`, `list`, `update`, and `delete` user profiles to support User Management (gifting currency/power-ups, banning/unbanning, moderating roles).
+3. **Delegated Admin Registry (`/admins/{adminUid}`)**:
+   - A user can `get` only their own `/admins/{uid}` doc (to verify admin role on sign-in); only verified Admins can `list`, `create`, `update`, or `delete` admin grants.
+4. **PII-Free Public Leaderboard (`/leaderboard/{userId}`)**:
+   - Zero PII stored. Authenticated users can read entries where `isPublic == true`. Owners can update their own entry; Admins can moderate/delete any entry.
+5. **Live Admin CMS Config (`/cms_config/{configId}`)**:
+   - Publicly readable when `isPublic == true` (so even guests/unauthenticated players receive maintenance & event notices); writable strictly by verified Admins.
+6. **CMS Announcements & Gifts (`/cms_announcements/{postId}`) & Featured 3D Cubes (`/cms_levels/{levelId}`)**:
+   - Published items (`isPublished == true`) are readable by players; unpublished drafts and all mutations (`create`, `update`, `delete`) are restricted strictly to verified Admins.
+7. **PvP Match Integrity (`/matches/{matchId}`)**:
+   - Terminal State Lock (`status == 'finished'`) prevents player tampering, with an explicit `isAdmin()` escape hatch so Admins can moderate or close stuck rooms.
+8. **Temporal & Volumetric Integrity**:
+   - Every `createdAt` / `updatedAt` timestamp must equal `request.time`.
+   - Every string has strict `.size()` bounds; every array has `.size() <= MAX` bounds; every single-doc path variable is validated by `isValidId()`.
 
-## 2. The "Dirty Dozen" Attack Payloads
-1. **Shadow Field Injection on `/users/{uid}`**: Adding `isAdmin: true` to a user profile create/update payload.
-2. **Identity Spoofing on `/users/{uid}`**: Creating `/users/victim_uid` while signed in as `attacker_uid`.
-3. **PII / Cross-User Read on `/users/{uid}`**: Reading `/users/victim_uid` as another signed-in user.
-4. **Blanket User Scraping**: Listing `/users` collection as any signed-in user.
-5. **Unverified Email Write**: Writing to `/users/{uid}` when `request.auth.token.email_verified == false`.
-6. **Fake Client Timestamp**: Sending a backdated `createdAt` or `updatedAt` != `request.time`.
-7. **Immutable Field Tampering**: Changing `uid` or `createdAt` during an update on `/users/{uid}`.
-8. **ID Poisoning**: Creating a `/matches/{matchId}` with a 200-character or special-character document ID.
-9. **Resource Exhaustion / Value Poisoning**: Sending a 500-character `displayName` or 100-item `friendIds` array.
-10. **PvP Host Hijacking**: Guest updating `hostProgress`, `seed`, or `hostId` during an active match.
-11. **PvP State Shortcutting**: Creating a match directly with `status: 'finished'` and `winnerId: attacker_uid`.
-12. **Terminal State Mutation**: Modifying `winnerId` or `hostScore` after `status == 'finished'`.
+## 2. The "Dirty Dozen" Attack Payloads (All Must Return PERMISSION_DENIED)
+1. **Self-Admin Escalation on `/users/{uid}` Create**: Regular user creating `/users/{uid}` with `role: 'admin'` or `accountStatus: 'active'` shadow admin fields.
+2. **Self-Admin Escalation on `/users/{uid}` Update**: Regular user updating their own `role` to `'admin'` or clearing `accountStatus: 'banned'`.
+3. **Unauthorized Admin Registry Write**: Non-admin attempting to create `/admins/{attackerUid}` to grant themselves Admin privileges.
+4. **Email Spoofing Attack**: Unverified account (`email_verified: false`) matching admin email attempting to read `/users` or write `/cms_config/global`.
+5. **Cross-User PII / Profile Read**: Non-admin user reading `/users/victim_uid` or listing `/users`.
+6. **Unauthorized CMS Config Hijack**: Non-admin toggling `maintenanceMode: true` or setting `coinRewardMultiplier: 5` on `/cms_config/global`.
+7. **Unauthorized CMS Announcement Injection**: Non-admin publishing a fake `giftCoins: 50000` announcement in `/cms_announcements/fake_gift`.
+8. **Draft CMS Leak**: Non-admin attempting to read an unpublished draft (`isPublished: false`) in `/cms_announcements/{id}` or `/cms_levels/{id}`.
+9. **Fake Client Timestamp**: Admin or user submitting `updatedAt` != `request.time`.
+10. **ID Poisoning**: Creating `/cms_announcements/../../hack` or a 200-char document ID.
+11. **Value Poisoning / Resource Exhaustion**: Writing a 5,000-character `body` or `coinRewardMultiplier: 999` (above max 5) to `/cms_config/global`.
+12. **PvP Terminal State Mutation**: Non-admin player modifying `winnerId` after `status == 'finished'`.

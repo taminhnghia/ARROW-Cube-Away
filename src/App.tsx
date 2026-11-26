@@ -4,7 +4,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
-import { WifiOff } from 'lucide-react';
+import { LogIn, LogOut, ShieldAlert, WifiOff, Wrench } from 'lucide-react';
 import { ArrowSceneEngine, BoardUndoSnapshot } from './game/ArrowSceneEngine';
 import {
   ARENA_TIERS,
@@ -16,11 +16,21 @@ import {
   generatePuzzleLevel,
   getArenaTierByLevel,
 } from './game/levelGenerator';
-import { LOGIN_STREAK_REWARDS, SEASON_PASS_TIERS, SHOP_BUNDLES } from './game/rewardsConfig';
+import {
+  DAILY_INCOME_MILESTONES,
+  LOGIN_STREAK_REWARDS,
+  LuckySpinSlice,
+  SEASON_PASS_TIERS,
+  SHOP_BUNDLES,
+} from './game/rewardsConfig';
 import { soundEngine } from './audio/soundEngine';
 import { TRANSLATIONS } from './i18n/translations';
 import {
   BlockInteractionResult,
+  CmsAnnouncement,
+  CmsFeaturedCube,
+  CmsGameConfig,
+  CubeOpacityMode,
   CubeSkinId,
   CustomLevelConfig,
   GameMode,
@@ -34,7 +44,7 @@ import {
 } from './types/game';
 import {
   applyHeartRegeneration,
-  enableDailyMissionReminder,
+  detectCurrentPlatform,
   ensureFreshDailyMissions,
   exportBackupJSON,
   exportStatsCSV,
@@ -45,13 +55,24 @@ import {
   saveLocalPlayerState,
 } from './services/storage';
 import {
+  dispatchGameNotification,
+  markReminderSentToday,
+  requestNotificationPermission,
+  wasReminderSentToday,
+} from './services/notifications';
+import {
   cancelWaitingPvPMatch,
+  checkIsAdmin,
   createPvPMatch,
+  DEFAULT_CMS_CONFIG,
   joinPvPMatch,
   loadCloudProfile,
   signInWithGoogle,
   signOutUser,
   subscribeAuth,
+  subscribeCmsConfig,
+  subscribePublishedAnnouncements,
+  subscribePublishedFeaturedCubes,
   subscribePvPMatch,
   syncCloudProfile,
   updatePvPProgress,
@@ -69,8 +90,20 @@ import { SettingsModal } from './components/SettingsModal';
 import { LevelSelectModal } from './components/LevelSelectModal';
 import { MechanicTutorialToast } from './components/MechanicTutorialToast';
 import { CubeEditorModal } from './components/CubeEditorModal';
+import { AdminCmsModal } from './components/AdminCmsModal';
+import { NewsInboxModal } from './components/NewsInboxModal';
 
-type ActiveModal = null | 'levels' | 'editor' | 'shop' | 'leaderboard' | 'pvp' | 'missions' | 'settings';
+type ActiveModal =
+  | null
+  | 'levels'
+  | 'editor'
+  | 'shop'
+  | 'leaderboard'
+  | 'pvp'
+  | 'missions'
+  | 'settings'
+  | 'news'
+  | 'admin';
 
 interface UndoEntry {
   board: BoardUndoSnapshot;
@@ -82,6 +115,11 @@ export default function App() {
   const isOnline = useOnlineStatus();
   const [player, setPlayer] = useState<PlayerState>(() => loadLocalPlayerState());
   const [authUser, setAuthUser] = useState<User | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [accountBanInfo, setAccountBanInfo] = useState<{ banned: boolean; reason: string } | null>(null);
+  const [cmsConfig, setCmsConfig] = useState<CmsGameConfig>(DEFAULT_CMS_CONFIG);
+  const [cmsAnnouncements, setCmsAnnouncements] = useState<CmsAnnouncement[]>([]);
+  const [cmsFeaturedCubes, setCmsFeaturedCubes] = useState<CmsFeaturedCube[]>([]);
   const [syncing, setSyncing] = useState(false);
 
   // Active Gameplay State
@@ -150,6 +188,11 @@ export default function App() {
   const activeArenaTierRef = useRef(activeArenaTier);
   const ghostProgressRef = useRef(ghostProgress);
   const overlayRef = useRef(overlay);
+  const cmsConfigRef = useRef(cmsConfig);
+  const accountBanRef = useRef(accountBanInfo);
+  const loadPuzzleRef = useRef<
+    ((puzzle: PuzzleLevel, targetMode: GameMode, remainingIdsFilter: string[] | null) => void) | null
+  >(null);
 
   const t = TRANSLATIONS[player.language] || TRANSLATIONS.vi;
   const tRef = useRef(t);
@@ -164,6 +207,8 @@ export default function App() {
   activeArenaTierRef.current = activeArenaTier;
   ghostProgressRef.current = ghostProgress;
   overlayRef.current = overlay;
+  cmsConfigRef.current = cmsConfig;
+  accountBanRef.current = accountBanInfo;
   tRef.current = t;
 
   const showToast = useCallback((msg: string) => {
@@ -187,6 +232,10 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.setSkin(player.activeSkin);
   }, [player.activeSkin]);
+
+  useEffect(() => {
+    engineRef.current?.setCubeOpacityMode(player.cubeOpacityMode || 'frosted');
+  }, [player.cubeOpacityMode]);
 
   useEffect(() => {
     soundEngine.soundEnabled = player.soundEnabled;
@@ -223,11 +272,11 @@ export default function App() {
   // Debounced cloud sync helper
   const syncTimerRef = useRef<number | null>(null);
   const scheduleCloudSync = useCallback((nextState: PlayerState) => {
-    if (!authUserRef.current || !navigator.onLine) return;
+    if (!authUserRef.current || !navigator.onLine || accountBanRef.current?.banned) return;
     if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
     syncTimerRef.current = window.setTimeout(() => {
       const user = authUserRef.current;
-      if (!user) return;
+      if (!user || accountBanRef.current?.banned) return;
       setSyncing(true);
       syncCloudProfile(user.uid, nextState)
         .catch((err) => console.error('Cloud sync failed:', err))
@@ -235,14 +284,18 @@ export default function App() {
     }, 1200);
   }, []);
 
-  // Save active snapshot reliably when user closes tab or backgrounds app
+  // Save active snapshot reliably (local + cloud flush) when user closes tab or switches device
   useEffect(() => {
-    const persistExitSnapshot = () => {
+    const persistExitSnapshot = (flushCloud: boolean) => {
       const p = playerRef.current;
       const remainingIds = engineRef.current?.getRemainingBlockIds() ?? [];
       const activeMode = modeRef.current;
+      const now = Date.now();
       const next: PlayerState = {
         ...p,
+        lastActivePlatform: detectCurrentPlatform(),
+        lastSyncedAtMs: now,
+        localUpdatedAt: now,
         activePuzzle:
           (activeMode === 'endless' || activeMode === 'timed') &&
           puzzleRef.current.level > 0 &&
@@ -258,31 +311,73 @@ export default function App() {
             : p.activePuzzle,
       };
       saveLocalPlayerState(next);
+      if (flushCloud && authUserRef.current && navigator.onLine && !accountBanRef.current?.banned) {
+        void syncCloudProfile(authUserRef.current.uid, next).catch(() => {});
+      }
     };
 
-    window.addEventListener('beforeunload', persistExitSnapshot);
+    const onUnload = () => persistExitSnapshot(false);
+    window.addEventListener('beforeunload', onUnload);
     const onVis = () => {
       const hidden = document.visibilityState === 'hidden';
       soundEngine.handleVisibilityChange(hidden);
-      if (hidden) persistExitSnapshot();
+      if (hidden) persistExitSnapshot(true);
     };
     document.addEventListener('visibilitychange', onVis);
     return () => {
-      window.removeEventListener('beforeunload', persistExitSnapshot);
+      window.removeEventListener('beforeunload', onUnload);
       document.removeEventListener('visibilitychange', onVis);
     };
   }, []);
 
-  // Firebase Auth listener + Cloud Merge on sign-in
+  // Live CMS Global Config, Announcements & Featured 3D Cubes subscriptions
+  useEffect(() => {
+    const unsubCfg = subscribeCmsConfig((cfg) => setCmsConfig(cfg));
+    const unsubPosts = subscribePublishedAnnouncements((posts) => setCmsAnnouncements(posts));
+    const unsubCubes = subscribePublishedFeaturedCubes((cubes) => setCmsFeaturedCubes(cubes));
+    return () => {
+      unsubCfg();
+      unsubPosts();
+      unsubCubes();
+    };
+  }, []);
+
+  // Firebase Auth listener + RBAC Admin check + Cross-Platform Cloud Merge & Auto-Resume
   useEffect(() => {
     const unsub = subscribeAuth(async (user) => {
       setAuthUser(user);
-      if (!user) return;
+      if (!user) {
+        setIsAdmin(false);
+        setAccountBanInfo(null);
+        return;
+      }
       setSyncing(true);
       try {
-        const cloud = await loadCloudProfile(user.uid);
+        const [adminOk, cloud] = await Promise.all([
+          checkIsAdmin(user),
+          loadCloudProfile(user.uid),
+        ]);
+        setIsAdmin(adminOk);
+
+        // Optional ?admin=1 or #admin shortcut opens Admin CMS directly for verified admins
+        const urlParams = new URLSearchParams(window.location.search);
+        const wantsAdminShortcut =
+          urlParams.get('admin') === '1' || window.location.hash === '#admin';
+        if (adminOk && wantsAdminShortcut) {
+          setActiveModal('admin');
+          window.history.replaceState({}, '', window.location.pathname);
+        }
+
         const local = playerRef.current;
+        const currentPlatform = detectCurrentPlatform();
+        const today = getTodayDateKey();
+
         if (cloud) {
+          const isBanned = cloud.accountStatus === 'banned';
+          setAccountBanInfo(
+            isBanned ? { banned: true, reason: cloud.banReason || '' } : null
+          );
+
           const mergedSkins = Array.from(
             new Set<CubeSkinId>([
               'neon',
@@ -321,20 +416,95 @@ export default function App() {
           )
             .sort((a, b) => a - b)
             .slice(0, 20);
+          const mergedClaimedCmsPosts = Array.from(
+            new Set<string>([
+              ...(local.claimedCmsPostIds || []),
+              ...((cloud.claimedCmsPostIds as string[] | undefined) || []),
+            ])
+          ).slice(0, 100);
 
+          const mergedHighestLevel = Math.max(local.highestLevel, cloud.highestLevel ?? 1);
+          const mergedUnlockedLevels = Array.from(
+            new Set<number>([
+              1,
+              ...(local.unlockedLevels || []),
+              ...((cloud.unlockedLevels as number[] | undefined) || []),
+              ...Array.from({ length: Math.min(200, mergedHighestLevel) }, (_, i) => i + 1),
+            ])
+          )
+            .filter((n) => Number.isFinite(n) && n >= 1 && n <= 200)
+            .sort((a, b) => a - b)
+            .slice(0, 200);
+          const mergedCompletedLevels = Array.from(
+            new Set<number>([
+              ...(local.completedLevels || []),
+              ...((cloud.completedLevels as number[] | undefined) || []),
+            ])
+          )
+            .filter((n) => Number.isFinite(n) && n >= 1 && n <= 200)
+            .sort((a, b) => a - b)
+            .slice(0, 200);
+
+          const mergedLevelStars: Record<string, number> = { ...(local.levelStars || {}) };
+          if (cloud.levelStars && typeof cloud.levelStars === 'object') {
+            for (const [k, v] of Object.entries(cloud.levelStars)) {
+              if (typeof v === 'number' && v >= 1 && v <= 3) {
+                mergedLevelStars[k] = Math.max(mergedLevelStars[k] ?? 0, Math.round(v));
+              }
+            }
+          }
+
+          // Daily income & lucky spin cross-platform merge
+          const localIncomeToday = local.dailyIncomeDate === today ? local.dailyLevelsClearedToday || 0 : 0;
+          const cloudIncomeToday = cloud.dailyIncomeDate === today ? cloud.dailyLevelsClearedToday ?? 0 : 0;
+          const mergedDailyClearedToday = Math.max(localIncomeToday, cloudIncomeToday);
+          const mergedClaimedMilestones = Array.from(
+            new Set<number>([
+              ...(local.dailyIncomeDate === today ? local.claimedIncomeMilestones || [] : []),
+              ...(cloud.dailyIncomeDate === today ? cloud.claimedIncomeMilestones || [] : []),
+            ])
+          ).sort((a, b) => a - b);
+          const mergedLastSpinDate =
+            (cloud.lastLuckySpinDate || '') >= (local.lastLuckySpinDate || '')
+              ? cloud.lastLuckySpinDate || ''
+              : local.lastLuckySpinDate || '';
+
+          // Detect whether another device has newer / further progress to auto-resume seamlessly
+          const cloudSyncedAt = cloud.lastSyncedAtMs ?? 0;
+          const localUpdatedAt = local.localUpdatedAt ?? 0;
+          const cloudIsAhead =
+            cloudSyncedAt > localUpdatedAt + 1500 ||
+            (cloud.highestLevel ?? 1) > local.highestLevel ||
+            (cloud.activePuzzle?.level ?? 0) > (local.activePuzzle?.level ?? 0);
+
+          const mergedActivePuzzle = cloudIsAhead
+            ? cloud.activePuzzle ?? null
+            : local.activePuzzle ?? cloud.activePuzzle ?? null;
+          const mergedCurrentLevel = cloudIsAhead
+            ? cloud.currentLevel ?? Math.max(local.currentLevel, cloud.highestLevel ?? 1)
+            : Math.max(local.currentLevel, cloud.currentLevel ?? 1);
+
+          const now = Date.now();
           const merged: PlayerState = ensureFreshDailyMissions(
             applyHeartRegeneration({
               ...local,
               ...cloud,
               uid: user.uid,
               displayName: cloud.displayName || user.displayName || local.displayName,
-              highestLevel: Math.max(local.highestLevel, cloud.highestLevel ?? 1),
-              currentLevel: Math.max(local.currentLevel, cloud.currentLevel ?? 1),
+              highestLevel: mergedHighestLevel,
+              currentLevel: mergedCurrentLevel,
+              unlockedLevels: mergedUnlockedLevels,
+              completedLevels: mergedCompletedLevels,
+              levelStars: mergedLevelStars,
+              activePuzzle: mergedActivePuzzle,
               totalScore: Math.max(local.totalScore, cloud.totalScore ?? 0),
               bestTimedScore: Math.max(local.bestTimedScore, cloud.bestTimedScore ?? 0),
               pvpWins: Math.max(local.pvpWins, cloud.pvpWins ?? 0),
               coins: Math.max(local.coins, cloud.coins ?? 0),
+              hints: Math.max(local.hints, cloud.hints ?? 3),
               wands: Math.max(local.wands, cloud.wands ?? 3),
+              bombs: Math.max(local.bombs, cloud.bombs ?? 2),
+              scans: Math.max(local.scans, cloud.scans ?? 2),
               unlockedSkins: mergedSkins,
               activeSkin: mergedActiveSkin,
               dailyCubeCompletedDate: mergedDailyDate,
@@ -342,26 +512,69 @@ export default function App() {
               winStreak: Math.max(local.winStreak, cloud.winStreak ?? 0),
               bestWinStreak: Math.max(local.bestWinStreak, cloud.bestWinStreak ?? 0),
               totalStars: Math.max(local.totalStars, cloud.totalStars ?? 0),
-              levelStars: local.levelStars,
               loginStreakDay: mergedLoginDay,
               lastLoginClaimDate: mergedLoginDate,
+              totalCheckInDays: Math.max(local.totalCheckInDays || 0, cloud.totalCheckInDays ?? 0),
+              totalCheckInCoins: Math.max(local.totalCheckInCoins || 0, cloud.totalCheckInCoins ?? 0),
+              dailyIncomeDate: today,
+              dailyLevelsClearedToday: mergedDailyClearedToday,
+              claimedIncomeMilestones: mergedClaimedMilestones,
+              lastLuckySpinDate: mergedLastSpinDate,
               claimedPassTiers: mergedPassTiers,
+              claimedCmsPostIds: mergedClaimedCmsPosts,
               maxHearts: Math.max(local.maxHearts, cloud.maxHearts ?? 5),
               regenLevel: Math.max(local.regenLevel, cloud.regenLevel ?? 0),
               seenMechanics: local.seenMechanics,
               soundEnabled: local.soundEnabled,
               hapticsEnabled: local.hapticsEnabled,
-              remindersEnabled: local.remindersEnabled,
+              cubeOpacityMode: local.cubeOpacityMode || 'frosted',
+              remindersEnabled: Boolean(local.remindersEnabled || cloud.remindersEnabled),
+              reminderHour:
+                typeof cloud.reminderHour === 'number'
+                  ? cloud.reminderHour
+                  : local.reminderHour ?? 19,
+              heartFullNotify:
+                typeof cloud.heartFullNotify === 'boolean'
+                  ? cloud.heartFullNotify
+                  : local.heartFullNotify ?? true,
+              lastActivePlatform: currentPlatform,
+              lastSyncedAtMs: now,
+              localUpdatedAt: now,
             })
           );
+          playerRef.current = merged;
           setPlayer(merged);
-          await syncCloudProfile(user.uid, merged);
+
+          // Seamlessly resume exact level & remaining arrows synced from another platform!
+          if (cloudIsAhead && engineRef.current && modeRef.current !== 'pvp') {
+            const targetLevel = mergedActivePuzzle?.level || mergedCurrentLevel;
+            const targetMode: GameMode =
+              mergedActivePuzzle?.mode === 'timed' ? 'timed' : 'endless';
+            const targetRemainingIds =
+              mergedActivePuzzle?.remainingIds && mergedActivePuzzle.remainingIds.length > 0
+                ? mergedActivePuzzle.remainingIds
+                : null;
+            const resumedPuzzle = generatePuzzleLevel(targetLevel);
+            loadPuzzleRef.current?.(resumedPuzzle, targetMode, targetRemainingIds);
+            const fromPlatform = cloud.lastActivePlatform || 'Cloud';
+            showToast(`Đã đồng bộ từ ${fromPlatform} · Tiếp tục Màn ${targetLevel}`);
+          }
+
+          if (!isBanned) {
+            await syncCloudProfile(user.uid, merged);
+          }
         } else {
+          setAccountBanInfo(null);
+          const now = Date.now();
           const initialCloud: PlayerState = {
             ...local,
             uid: user.uid,
             displayName: user.displayName || local.displayName,
+            lastActivePlatform: currentPlatform,
+            lastSyncedAtMs: now,
+            localUpdatedAt: now,
           };
+          playerRef.current = initialCloud;
           setPlayer(initialCloud);
           await syncCloudProfile(user.uid, initialCloud);
         }
@@ -372,9 +585,9 @@ export default function App() {
       }
     });
     return () => unsub();
-  }, []);
+  }, [showToast]);
 
-  // Passive heart regeneration ticker (every 1s)
+  // Passive heart regeneration ticker (every 1s) + Heart-Full Notification
   useEffect(() => {
     const timer = window.setInterval(() => {
       const p = playerRef.current;
@@ -391,6 +604,13 @@ export default function App() {
         if (overlayRef.current?.type === 'out_of_hearts' && updated.hearts > 0) {
           setOverlay(null);
         }
+        if (updated.hearts >= updated.maxHearts && p.remindersEnabled && p.heartFullNotify) {
+          void dispatchGameNotification(
+            'Arrow Puzzle 3D · Đầy Tim rồi!',
+            'Tim của bạn đã hồi đầy! Quay lại chinh phục khối 3D ngay nào.',
+            'heart-full'
+          );
+        }
       } else {
         const remMs = Math.max(0, interval - (Date.now() - p.lastHeartRegenAt));
         const sec = Math.ceil(remMs / 1000);
@@ -401,6 +621,39 @@ export default function App() {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [scheduleCloudSync]);
+
+  // Smart Daily Check-In & Play Reminder Scheduler (checks every 60s + on tab focus)
+  useEffect(() => {
+    const checkDailyReminder = () => {
+      const p = playerRef.current;
+      if (!p.remindersEnabled) return;
+      const today = getTodayDateKey();
+      if (wasReminderSentToday(today)) return;
+      const nowHour = new Date().getHours();
+      const targetHour = p.reminderHour ?? 19;
+      const needsCheckIn = p.lastLoginClaimDate !== today;
+      const needsPlay = (p.dailyIncomeDate === today ? p.dailyLevelsClearedToday || 0 : 0) === 0;
+      if (nowHour >= targetHour && (needsCheckIn || needsPlay)) {
+        void dispatchGameNotification(
+          'Arrow Puzzle 3D · Nhắc điểm danh!',
+          'Đừng quên điểm danh nhận Xu & quay Vòng Quay May Mắn miễn phí hôm nay nhé!',
+          'daily-checkin'
+        ).then((sent) => {
+          if (sent) markReminderSentToday(today);
+        });
+      }
+    };
+    checkDailyReminder();
+    const id = window.setInterval(checkDailyReminder, 60_000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') checkDailyReminder();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, []);
 
   // Timed Mode & Elapsed Timer
   useEffect(() => {
@@ -532,6 +785,7 @@ export default function App() {
     },
     []
   );
+  loadPuzzleRef.current = loadPuzzleIntoEngine;
 
   // Core block launch / collision handler called by ArrowSceneEngine
   const handleBlockResult = useCallback(
@@ -697,12 +951,23 @@ export default function App() {
               window.setTimeout(() => soundEngine.playStarPop(sIdx), 320 + sIdx * 200);
             }
 
+            const liveCoinMult = Math.max(1, Math.min(10, cmsConfigRef.current.coinRewardMultiplier || 1));
+            const todayIncomeKey = getTodayDateKey();
+            const prevDailyCleared =
+              prev.dailyIncomeDate === todayIncomeKey ? prev.dailyLevelsClearedToday || 0 : 0;
+            const nextDailyCleared = prevDailyCleared + 1;
+            const nextClaimedMilestones =
+              prev.dailyIncomeDate === todayIncomeKey ? prev.claimedIncomeMilestones || [] : [];
+
             if (modeRef.current === 'daily') {
               const todayKey = puzzleRef.current.dailyDateKey || getTodayDateKey();
               const isFirstClearToday = prev.dailyCubeCompletedDate !== todayKey;
               const baseDailyCoins = isFirstClearToday ? 350 : 80;
               const perfectBonus = starsEarned === 3 ? Math.round(baseDailyCoins * 0.3) : 0;
-              const rewardCoins = baseDailyCoins + perfectBonus;
+              const cmsDailyBonus = isFirstClearToday
+                ? Math.max(0, cmsConfigRef.current.dailyRewardBonusCoins || 0)
+                : 0;
+              const rewardCoins = Math.round((baseDailyCoins + perfectBonus) * liveCoinMult) + cmsDailyBonus;
               const rewardWands = isFirstClearToday ? 1 : 0;
               const clearTimeSec = Math.max(1, elapsedSecRef.current);
               const nextBestTime =
@@ -721,6 +986,9 @@ export default function App() {
                 totalScore: nextState.totalScore + nextScore,
                 dailyCubeCompletedDate: todayKey,
                 dailyCubeBestTimeSec: nextBestTime,
+                dailyIncomeDate: todayIncomeKey,
+                dailyLevelsClearedToday: nextDailyCleared,
+                claimedIncomeMilestones: nextClaimedMilestones,
                 dailyMissions: nextState.dailyMissions.map((m) =>
                   m.type === 'complete_levels' ? { ...m, progress: m.progress + 1 } : m
                 ),
@@ -745,11 +1013,14 @@ export default function App() {
             if (puzzleRef.current.level === 0) {
               const baseCustomCoins = 120;
               const perfectBonus = starsEarned === 3 ? 60 : 0;
-              const rewardCoins = baseCustomCoins + perfectBonus;
+              const rewardCoins = Math.round((baseCustomCoins + perfectBonus) * liveCoinMult);
               const customCompletedState: PlayerState = {
                 ...nextState,
                 coins: nextState.coins + rewardCoins,
                 totalScore: nextState.totalScore + nextScore,
+                dailyIncomeDate: todayIncomeKey,
+                dailyLevelsClearedToday: nextDailyCleared,
+                claimedIncomeMilestones: nextClaimedMilestones,
                 dailyMissions: nextState.dailyMissions.map((m) =>
                   m.type === 'complete_levels' ? { ...m, progress: m.progress + 1 } : m
                 ),
@@ -773,7 +1044,7 @@ export default function App() {
             const streakMultiplier = Math.min(1.0, Math.max(0, nextWinStreak - 1) * 0.15);
             const streakBonus = Math.round(baseCoins * streakMultiplier);
             const perfectBonus = starsEarned === 3 ? Math.round(baseCoins * 0.5) : 0;
-            const rewardCoins = baseCoins + streakBonus + perfectBonus;
+            const rewardCoins = Math.round((baseCoins + streakBonus + perfectBonus) * liveCoinMult);
             const clearedLv = puzzleRef.current.level;
             const nextLevelNum = clearedLv + 1;
             const nextCompleted = prev.completedLevels.includes(clearedLv)
@@ -802,6 +1073,9 @@ export default function App() {
               coins: nextState.coins + rewardCoins,
               totalScore: nextState.totalScore + nextScore,
               bestTimedScore: isTimed ? Math.max(nextState.bestTimedScore, nextScore) : nextState.bestTimedScore,
+              dailyIncomeDate: todayIncomeKey,
+              dailyLevelsClearedToday: nextDailyCleared,
+              claimedIncomeMilestones: nextClaimedMilestones,
               dailyMissions: nextState.dailyMissions.map((m) => {
                 if (m.type === 'complete_levels') return { ...m, progress: m.progress + 1 };
                 if (isTimed && m.type === 'timed_or_pvp') return { ...m, progress: m.progress + 1 };
@@ -891,6 +1165,7 @@ export default function App() {
       playerRef.current.theme,
       playerRef.current.activeSkin
     );
+    engine.setCubeOpacityMode(playerRef.current.cubeOpacityMode || 'frosted');
     engineRef.current = engine;
 
     // Load initial level (or detect friend-shared ?custom=CODE / ?challenge=LEVEL-SEED / ?room=CODE deep-links!)
@@ -1355,7 +1630,58 @@ export default function App() {
         scans: prev.scans + (reward.scans ?? 0),
         loginStreakDay: nextDay,
         lastLoginClaimDate: today,
+        totalCheckInDays: (prev.totalCheckInDays || 0) + 1,
+        totalCheckInCoins: (prev.totalCheckInCoins || 0) + reward.coins,
       };
+      showToast(`Điểm danh Ngày ${nextDay} thành công! +${reward.coins} Xu`);
+      scheduleCloudSync(next);
+      return next;
+    });
+  };
+
+  const handleClaimIncomeMilestone = (levelsRequired: number) => {
+    const today = getTodayDateKey();
+    const spec = DAILY_INCOME_MILESTONES.find((m) => m.levelsRequired === levelsRequired);
+    if (!spec) return;
+    setPlayer((prev) => {
+      const clearedToday = prev.dailyIncomeDate === today ? prev.dailyLevelsClearedToday || 0 : 0;
+      const claimedToday = prev.dailyIncomeDate === today ? prev.claimedIncomeMilestones || [] : [];
+      if (clearedToday < levelsRequired || claimedToday.includes(levelsRequired)) return prev;
+      soundEngine.playRewardClaim();
+      const next: PlayerState = {
+        ...prev,
+        coins: prev.coins + spec.coins,
+        hints: prev.hints + (spec.hints ?? 0),
+        wands: prev.wands + (spec.wands ?? 0),
+        totalCheckInCoins: (prev.totalCheckInCoins || 0) + spec.coins,
+        dailyIncomeDate: today,
+        dailyLevelsClearedToday: clearedToday,
+        claimedIncomeMilestones: [...claimedToday, levelsRequired].sort((a, b) => a - b),
+      };
+      showToast(`Nhận mốc thu nhập hôm nay! +${spec.coins} Xu`);
+      scheduleCloudSync(next);
+      return next;
+    });
+  };
+
+  const handleLuckySpinComplete = (slice: LuckySpinSlice, isFree: boolean) => {
+    const today = getTodayDateKey();
+    const spinCost = isFree ? 0 : 120;
+    setPlayer((prev) => {
+      if (isFree && prev.lastLuckySpinDate === today) return prev;
+      if (!isFree && prev.coins < spinCost) return prev;
+      soundEngine.playRewardClaim();
+      const next: PlayerState = {
+        ...prev,
+        coins: prev.coins - spinCost + (slice.coins ?? 0),
+        hints: prev.hints + (slice.hints ?? 0),
+        wands: prev.wands + (slice.wands ?? 0),
+        bombs: prev.bombs + (slice.bombs ?? 0),
+        scans: prev.scans + (slice.scans ?? 0),
+        lastLuckySpinDate: isFree ? today : prev.lastLuckySpinDate,
+        totalCheckInCoins: (prev.totalCheckInCoins || 0) + (slice.coins ?? 0),
+      };
+      showToast(`Vòng Quay May Mắn: Trúng ${slice.label}!`);
       scheduleCloudSync(next);
       return next;
     });
@@ -1378,6 +1704,27 @@ export default function App() {
         scans: prev.scans + (spec.scans ?? 0),
         claimedPassTiers: [...prev.claimedPassTiers, tierNumber].sort((a, b) => a - b),
       };
+      scheduleCloudSync(next);
+      return next;
+    });
+  };
+
+  const handleClaimCmsGift = (post: CmsAnnouncement) => {
+    if (post.giftCoins <= 0 && post.giftWands <= 0) return;
+    setPlayer((prev) => {
+      const existing = prev.claimedCmsPostIds || [];
+      if (existing.includes(post.postId)) return prev;
+      soundEngine.playRewardClaim();
+      const next: PlayerState = {
+        ...prev,
+        coins: prev.coins + Math.max(0, post.giftCoins),
+        wands: prev.wands + Math.max(0, post.giftWands),
+        claimedCmsPostIds: [...existing, post.postId].slice(-100),
+      };
+      const rewardParts: string[] = [];
+      if (post.giftCoins > 0) rewardParts.push(`+${post.giftCoins.toLocaleString()} Xu`);
+      if (post.giftWands > 0) rewardParts.push(`+${post.giftWands} Đũa`);
+      showToast(`Đã nhận quà: ${rewardParts.join(' · ')}`);
       scheduleCloudSync(next);
       return next;
     });
@@ -1411,14 +1758,65 @@ export default function App() {
 
   const handleToggleReminders = async (): Promise<boolean> => {
     if (player.remindersEnabled) {
-      setPlayer((p) => ({ ...p, remindersEnabled: false }));
+      setPlayer((p) => {
+        const next = { ...p, remindersEnabled: false };
+        scheduleCloudSync(next);
+        return next;
+      });
+      showToast('Đã tắt thông báo nhắc chơi game');
       return false;
     }
-    const ok = await enableDailyMissionReminder(t.appName, t.reminderEnabledMsg);
-    if (ok) {
-      setPlayer((p) => ({ ...p, remindersEnabled: true }));
+    const perm = await requestNotificationPermission();
+    if (perm === 'granted') {
+      setPlayer((p) => {
+        const next = { ...p, remindersEnabled: true };
+        scheduleCloudSync(next);
+        return next;
+      });
+      await dispatchGameNotification(
+        t.appName,
+        'Đã bật nhắc điểm danh hàng ngày & hồi đầy Tim!',
+        'reminder-enabled'
+      );
+      showToast('Đã bật thông báo nhắc chơi game!');
+      return true;
     }
-    return ok;
+    showToast('Trình duyệt chưa cấp quyền Thông báo. Vui lòng bật trong cài đặt trình duyệt.');
+    return false;
+  };
+
+  const handleChangeReminderHour = (hour: number) => {
+    soundEngine.playClick();
+    setPlayer((p) => {
+      const next = { ...p, reminderHour: hour };
+      scheduleCloudSync(next);
+      return next;
+    });
+    showToast(`Đã đặt giờ nhắc điểm danh lúc ${String(hour).padStart(2, '0')}:00`);
+  };
+
+  const handleToggleHeartFullNotify = () => {
+    soundEngine.playClick();
+    setPlayer((p) => {
+      const next = { ...p, heartFullNotify: !(p.heartFullNotify ?? true) };
+      scheduleCloudSync(next);
+      return next;
+    });
+  };
+
+  const handleSendTestNotification = async (): Promise<boolean> => {
+    const perm = await requestNotificationPermission();
+    if (perm !== 'granted') {
+      showToast('Vui lòng cho phép quyền Thông báo trên trình duyệt để nhận nhắc nhở.');
+      return false;
+    }
+    const sent = await dispatchGameNotification(
+      'Arrow Puzzle 3D · Kiểm tra thông báo',
+      'Thông báo nhắc điểm danh nhận Xu & chơi game đã hoạt động mượt mà!',
+      'test-notify'
+    );
+    if (sent) showToast('Đã gửi thông báo thử nghiệm!');
+    return sent;
   };
 
   const grantDailyInviteBonusIfEligible = useCallback(() => {
@@ -1596,6 +1994,9 @@ export default function App() {
   const handleSignOut = async () => {
     await signOutUser();
     setAuthUser(null);
+    setIsAdmin(false);
+    setAccountBanInfo(null);
+    if (activeModal === 'admin') setActiveModal(null);
     setPlayer((p) => ({ ...p, uid: 'local-player' }));
   };
 
@@ -1603,7 +2004,15 @@ export default function App() {
     if (!authUser || !isOnline) return;
     setSyncing(true);
     try {
-      await syncCloudProfile(authUser.uid, player);
+      const now = Date.now();
+      const updated: PlayerState = {
+        ...player,
+        lastActivePlatform: detectCurrentPlatform(),
+        lastSyncedAtMs: now,
+        localUpdatedAt: now,
+      };
+      setPlayer(updated);
+      await syncCloudProfile(authUser.uid, updated);
       showToast(t.cloudSynced);
     } catch (err) {
       console.error('Manual sync error:', err);
@@ -1624,6 +2033,11 @@ export default function App() {
 
   const todayKey = getTodayDateKey();
   const canClaimLoginToday = player.lastLoginClaimDate !== todayKey;
+  const canFreeSpinToday = player.lastLuckySpinDate !== todayKey;
+  const dailyClearedToday =
+    player.dailyIncomeDate === todayKey ? player.dailyLevelsClearedToday || 0 : 0;
+  const claimedMilestonesToday =
+    player.dailyIncomeDate === todayKey ? player.claimedIncomeMilestones || [] : [];
 
   const unclaimedMissionsCount = useMemo(() => {
     const missionsCount = player.dailyMissions.filter(
@@ -1633,8 +2047,34 @@ export default function App() {
       (tier) =>
         player.totalStars >= tier.starsRequired && !player.claimedPassTiers.includes(tier.tier)
     ).length;
-    return missionsCount + passCount + (canClaimLoginToday ? 1 : 0);
-  }, [player.dailyMissions, player.totalStars, player.claimedPassTiers, canClaimLoginToday]);
+    const incomeMilestoneCount = DAILY_INCOME_MILESTONES.filter(
+      (ms) =>
+        dailyClearedToday >= ms.levelsRequired &&
+        !claimedMilestonesToday.includes(ms.levelsRequired)
+    ).length;
+    return (
+      missionsCount +
+      passCount +
+      incomeMilestoneCount +
+      (canClaimLoginToday ? 1 : 0) +
+      (canFreeSpinToday ? 1 : 0)
+    );
+  }, [
+    player.dailyMissions,
+    player.totalStars,
+    player.claimedPassTiers,
+    dailyClearedToday,
+    claimedMilestonesToday,
+    canClaimLoginToday,
+    canFreeSpinToday,
+  ]);
+
+  const unclaimedNewsCount = useMemo(() => {
+    const claimed = new Set(player.claimedCmsPostIds || []);
+    return cmsAnnouncements.filter(
+      (post) => (post.giftCoins > 0 || post.giftWands > 0) && !claimed.has(post.postId)
+    ).length;
+  }, [cmsAnnouncements, player.claimedCmsPostIds]);
 
   // Detect first unseen mechanic present on the current active puzzle for the 3-second micro-tutorial toast
   const activeMechanicTutorial: MechanicTutorialId | null = useMemo(() => {
@@ -1703,7 +2143,10 @@ export default function App() {
           timeRemainingSec={timeRemainingSec}
           isOnline={isOnline}
           isSignedIn={!!authUser}
+          isAdmin={isAdmin}
           unclaimedMissionsCount={unclaimedMissionsCount}
+          unclaimedNewsCount={unclaimedNewsCount}
+          cmsConfig={cmsConfig}
           activePvPMatch={activePvPMatch}
           ghostProgress={ghostProgress}
           currentUid={player.uid}
@@ -1733,6 +2176,19 @@ export default function App() {
             soundEngine.playClick();
             setActiveModal('pvp');
           }}
+          onOpenNews={() => {
+            soundEngine.playClick();
+            setActiveModal('news');
+          }}
+          onOpenAdmin={
+            isAdmin
+              ? () => {
+                  soundEngine.playClick();
+                  setActiveModal('admin');
+                }
+              : undefined
+          }
+          onSignIn={handleSignIn}
           onOpenSettings={() => {
             soundEngine.playClick();
             setActiveModal('settings');
@@ -1937,15 +2393,55 @@ export default function App() {
           <MissionsModal
             t={t}
             missions={player.dailyMissions}
+            coins={player.coins}
             remindersEnabled={player.remindersEnabled}
+            reminderHour={player.reminderHour ?? 19}
+            heartFullNotify={player.heartFullNotify ?? true}
             loginStreakDay={player.loginStreakDay}
             canClaimLoginToday={canClaimLoginToday}
+            totalCheckInDays={player.totalCheckInDays || 0}
+            totalCheckInCoins={player.totalCheckInCoins || 0}
+            dailyLevelsClearedToday={dailyClearedToday}
+            claimedIncomeMilestones={claimedMilestonesToday}
+            canFreeSpinToday={canFreeSpinToday}
             totalStars={player.totalStars}
             claimedPassTiers={player.claimedPassTiers}
             onClaimMission={handleClaimMission}
             onClaimLoginStreak={handleClaimLoginStreak}
+            onClaimIncomeMilestone={handleClaimIncomeMilestone}
+            onLuckySpinComplete={handleLuckySpinComplete}
             onClaimPassTier={handleClaimPassTier}
             onToggleReminders={handleToggleReminders}
+            onChangeReminderHour={handleChangeReminderHour}
+            onToggleHeartFullNotify={handleToggleHeartFullNotify}
+            onSendTestNotification={handleSendTestNotification}
+            onClose={() => setActiveModal(null)}
+          />
+        )}
+
+        {activeModal === 'news' && (
+          <NewsInboxModal
+            announcements={cmsAnnouncements}
+            featuredCubes={cmsFeaturedCubes}
+            claimedPostIds={player.claimedCmsPostIds || []}
+            onClaimGift={handleClaimCmsGift}
+            onPlayFeaturedCube={(cfg) => {
+              setActiveModal(null);
+              handlePlayCustomCube(cfg);
+            }}
+            onClose={() => setActiveModal(null)}
+          />
+        )}
+
+        {activeModal === 'admin' && isAdmin && authUser && (
+          <AdminCmsModal
+            currentAdminUid={authUser.uid}
+            currentAdminName={player.displayName || authUser.displayName || 'Admin'}
+            liveCmsConfig={cmsConfig}
+            onPlayFeaturedCube={(cfg) => {
+              setActiveModal(null);
+              handlePlayCustomCube(cfg);
+            }}
             onClose={() => setActiveModal(null)}
           />
         )}
@@ -1955,11 +2451,20 @@ export default function App() {
             t={t}
             player={player}
             isSignedIn={!!authUser}
+            isAdmin={isAdmin}
             isOnline={isOnline}
             syncing={syncing}
             onSignIn={handleSignIn}
             onSignOut={handleSignOut}
             onSyncNow={handleManualSync}
+            onOpenAdmin={
+              isAdmin
+                ? () => {
+                    soundEngine.playClick();
+                    setActiveModal('admin');
+                  }
+                : undefined
+            }
             onUpdateDisplayName={(name) => {
               setPlayer((p) => {
                 const next = { ...p, displayName: name };
@@ -1981,6 +2486,16 @@ export default function App() {
                 return next;
               });
             }}
+            onChangeCubeOpacity={(cubeOpacityMode: CubeOpacityMode) => {
+              soundEngine.playClick();
+              setPlayer((p) => {
+                const next = { ...p, cubeOpacityMode };
+                scheduleCloudSync(next);
+                return next;
+              });
+            }}
+            onToggleReminders={handleToggleReminders}
+            onSendTestNotification={handleSendTestNotification}
             onToggleSound={() => setPlayer((p) => ({ ...p, soundEnabled: !p.soundEnabled }))}
             onCycleMusicStyle={handleCycleMusicStyle}
             onToggleHaptics={() => setPlayer((p) => ({ ...p, hapticsEnabled: !p.hapticsEnabled }))}
@@ -1989,6 +2504,65 @@ export default function App() {
             onImportJson={handleImportJson}
             onClose={() => setActiveModal(null)}
           />
+        )}
+
+        {/* Maintenance Mode Gate (Admins bypass automatically; Sign-In provided so Admin can authenticate) */}
+        {cmsConfig.maintenanceMode && !isAdmin && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 p-4">
+            <div className="w-full max-w-md rounded-2xl border border-amber-500/40 bg-white dark:bg-[#161B22] p-6 text-center shadow-2xl space-y-4">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-amber-100 dark:bg-amber-950/70 text-amber-600 dark:text-amber-400">
+                <Wrench className="h-6 w-6" />
+              </div>
+              <div className="space-y-1.5">
+                <h2 className="font-display text-lg font-extrabold text-slate-900 dark:text-slate-100">
+                  Hệ thống đang bảo trì
+                </h2>
+                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                  {cmsConfig.maintenanceMessage ||
+                    'Máy chủ Arrow Puzzle 3D đang được nâng cấp. Vui lòng quay lại sau ít phút!'}
+                </p>
+              </div>
+              {!authUser && (
+                <button
+                  type="button"
+                  onClick={handleSignIn}
+                  disabled={!isOnline}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  <span>Đăng nhập Quản trị viên</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Account Banned Overlay (Non-admins only) */}
+        {accountBanInfo?.banned && !isAdmin && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/92 p-4">
+            <div className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-white dark:bg-[#161B22] p-6 text-center shadow-2xl space-y-4">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-rose-100 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400">
+                <ShieldAlert className="h-6 w-6" />
+              </div>
+              <div className="space-y-1.5">
+                <h2 className="font-display text-lg font-extrabold text-slate-900 dark:text-slate-100">
+                  Tài khoản đã bị tạm khóa
+                </h2>
+                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                  {accountBanInfo.reason ||
+                    'Tài khoản của bạn đã bị quản trị viên tạm khóa quyền truy cập.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-rose-700 cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Đăng xuất tài khoản</span>
+              </button>
+            </div>
+          </div>
         )}
       </div>
     </ErrorBoundary>

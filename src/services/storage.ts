@@ -1,4 +1,4 @@
-import { CubeSkinId, DailyMission, MechanicTutorialId, PlayerState } from '../types/game';
+import { CubeOpacityMode, CubeSkinId, DailyMission, MechanicTutorialId, PlayerState } from '../types/game';
 
 const STORAGE_KEY = 'arrow_puzzle_3d_player_v2';
 
@@ -79,17 +79,29 @@ export function createDefaultPlayerState(): PlayerState {
     loginStreakDay: 0,
     lastLoginClaimDate: '',
     claimedPassTiers: [],
+    claimedCmsPostIds: [],
+    totalCheckInDays: 0,
+    totalCheckInCoins: 0,
+    dailyIncomeDate: getTodayDateKey(),
+    dailyLevelsClearedToday: 0,
+    claimedIncomeMilestones: [],
+    lastLuckySpinDate: '',
     totalScore: 0,
     bestTimedScore: 0,
     pvpWins: 0,
     blocksClearedTotal: 0,
     language: 'vi',
     theme: 'dark',
+    cubeOpacityMode: 'frosted',
     soundEnabled: true,
     musicEnabled: true,
     musicStyle: 'upbeat',
     hapticsEnabled: true,
     remindersEnabled: false,
+    reminderHour: 19,
+    heartFullNotify: true,
+    lastActivePlatform: detectCurrentPlatform(),
+    lastSyncedAtMs: 0,
     friendIds: [],
     unlockedLevels: [1],
     completedLevels: [],
@@ -98,6 +110,20 @@ export function createDefaultPlayerState(): PlayerState {
     activePuzzle: null,
     localUpdatedAt: now,
   };
+}
+
+export function detectCurrentPlatform(): string {
+  if (typeof navigator === 'undefined') return 'Web';
+  const isStandalone =
+    typeof window !== 'undefined' &&
+    (window.matchMedia?.('(display-mode: standalone)').matches ||
+      (navigator as unknown as { standalone?: boolean }).standalone === true);
+  const ua = navigator.userAgent || '';
+  if (/iphone|ipad|ipod/i.test(ua)) return isStandalone ? 'iOS App' : 'iOS Safari';
+  if (/android/i.test(ua)) return isStandalone ? 'Android App' : 'Android Web';
+  if (/macintosh|mac os/i.test(ua)) return isStandalone ? 'macOS App' : 'macOS Web';
+  if (/windows/i.test(ua)) return isStandalone ? 'Windows App' : 'Windows Web';
+  return isStandalone ? 'PWA App' : 'Desktop Web';
 }
 
 /** Milliseconds required to regenerate 1 heart based on regenLevel (3 min base, -20% per level) */
@@ -127,16 +153,22 @@ export function applyHeartRegeneration(state: PlayerState, now = Date.now()): Pl
   };
 }
 
-/** Refreshes daily missions if a new calendar day has begun */
+/** Refreshes daily missions & daily play income milestones if a new calendar day has begun */
 export function ensureFreshDailyMissions(state: PlayerState): PlayerState {
   const today = getTodayDateKey();
-  if (state.dailyMissionDate === today && Array.isArray(state.dailyMissions) && state.dailyMissions.length > 0) {
+  const missionsFresh =
+    state.dailyMissionDate === today && Array.isArray(state.dailyMissions) && state.dailyMissions.length > 0;
+  const incomeFresh = state.dailyIncomeDate === today;
+  if (missionsFresh && incomeFresh) {
     return state;
   }
   return {
     ...state,
     dailyMissionDate: today,
-    dailyMissions: createDailyMissions(),
+    dailyMissions: missionsFresh ? state.dailyMissions : createDailyMissions(),
+    dailyIncomeDate: today,
+    dailyLevelsClearedToday: incomeFresh ? state.dailyLevelsClearedToday : 0,
+    claimedIncomeMilestones: incomeFresh ? state.claimedIncomeMilestones : [],
   };
 }
 
@@ -308,6 +340,34 @@ export function parseBackupJSON(jsonText: string, currentUid: string): PlayerSta
               )
             ).slice(0, 20)
           : [],
+        claimedCmsPostIds: Array.isArray(data.claimedCmsPostIds)
+          ? Array.from(
+              new Set<string>(
+                data.claimedCmsPostIds.filter(
+                  (id: unknown): id is string =>
+                    typeof id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(id)
+                )
+              )
+            ).slice(0, 100)
+          : [],
+        totalCheckInDays: Math.max(0, Math.min(100000, Math.floor(data.totalCheckInDays ?? 0))),
+        totalCheckInCoins: Math.max(0, Math.min(100000000, Math.floor(data.totalCheckInCoins ?? 0))),
+        dailyIncomeDate:
+          typeof data.dailyIncomeDate === 'string' ? data.dailyIncomeDate.slice(0, 16) : getTodayDateKey(),
+        dailyLevelsClearedToday: Math.max(0, Math.min(1000, Math.floor(data.dailyLevelsClearedToday ?? 0))),
+        claimedIncomeMilestones: Array.isArray(data.claimedIncomeMilestones)
+          ? data.claimedIncomeMilestones
+              .filter((n: unknown): n is number => typeof n === 'number' && Number.isFinite(n))
+              .map((n: number) => Math.max(1, Math.min(50, Math.floor(n))))
+              .slice(0, 10)
+          : [],
+        lastLuckySpinDate:
+          typeof data.lastLuckySpinDate === 'string' ? data.lastLuckySpinDate.slice(0, 16) : '',
+        cubeOpacityMode: (['frosted', 'solid', 'crystal'].includes(data.cubeOpacityMode)
+          ? data.cubeOpacityMode
+          : 'frosted') as CubeOpacityMode,
+        reminderHour: Math.max(0, Math.min(23, Math.floor(data.reminderHour ?? 19))),
+        heartFullNotify: typeof data.heartFullNotify === 'boolean' ? data.heartFullNotify : true,
       })
     );
   } catch {

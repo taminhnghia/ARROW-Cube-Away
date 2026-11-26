@@ -86,3 +86,42 @@ export const SHOP_BUNDLES: ShopBundleSpec[] = [
     scansGrant: 3,
   },
 ];
+
+export interface DailyIncomeMilestone {
+  levelsRequired: number;
+  coins: number;
+  hints?: number;
+  wands?: number;
+  label: string;
+}
+
+export const DAILY_INCOME_MILESTONES: DailyIncomeMilestone[] = [
+  { levelsRequired: 1, coins: 120, label: 'Khởi động ngày mới' },
+  { levelsRequired: 3, coins: 260, hints: 1, label: 'Thưởng chăm chỉ' },
+  { levelsRequired: 5, coins: 520, wands: 1, label: 'Thu nhập cao thủ' },
+];
+
+export interface LuckySpinSlice {
+  id: string;
+  label: string;
+  shortLabel: string;
+  color: string;
+  weight: number;
+  coins?: number;
+  hints?: number;
+  wands?: number;
+  bombs?: number;
+  scans?: number;
+}
+
+export const LUCKY_SPIN_SLICES: LuckySpinSlice[] = [
+  { id: 'c80', label: '+80 Xu', shortLabel: '80 Xu', color: '#0284c7', weight: 22, coins: 80 },
+  { id: 'h1', label: '+1 Gợi ý', shortLabel: '1 Gợi ý', color: '#2563eb', weight: 16, hints: 1 },
+  { id: 'c180', label: '+180 Xu', shortLabel: '180 Xu', color: '#059669', weight: 18, coins: 180 },
+  { id: 'b1', label: '+1 Bom', shortLabel: '1 Bom', color: '#ea580c', weight: 12, bombs: 1 },
+  { id: 'c300', label: '+300 Xu', shortLabel: '300 Xu', color: '#7c3aed', weight: 12, coins: 300 },
+  { id: 's1', label: '+1 X-Quang', shortLabel: '1 Scan', color: '#0d9488', weight: 10, scans: 1 },
+  { id: 'w1', label: '+1 Đũa Phép', shortLabel: '1 Đũa', color: '#c026d3', weight: 7, wands: 1 },
+  { id: 'jackpot', label: 'JACKPOT +600 Xu', shortLabel: '600 Xu', color: '#d97706', weight: 3, coins: 600 },
+];
+

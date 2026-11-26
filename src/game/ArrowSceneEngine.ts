@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   BlockInteractionResult,
+  CubeOpacityMode,
   CubeSkinId,
   DifficultyTier,
   EdgeRail,
@@ -46,11 +47,11 @@ const _cC = new THREE.Color();
 const _cTarget = new THREE.Color();
 const _zeroScaleMat = new THREE.Matrix4().makeScale(0, 0, 0);
 
-// Crisp, bold ribbon arrow proportions legible from 3x3x3 mini cubes up to 14x14x14 mega-cubes
-const SURFACE_OFFSET = 0.042;
-const TUBE_RADIUS = 0.08;
-const HEAD_INSET = 0.16;
-const FILLET_RADIUS = 0.15;
+// Sleek, ultra-smooth fine-line ribbon arrow proportions crisp from 3x3x3 mini cubes to 14x14x14 mega-cubes
+const SURFACE_OFFSET = 0.036;
+const TUBE_RADIUS = 0.052;
+const HEAD_INSET = 0.14;
+const FILLET_RADIUS = 0.21;
 
 // Distinct high-contrast luminous arrow palette legible across all 6 colored Rubik faces
 const COLOR_SINGLE = new THREE.Color(0xf8fbff); // 1-head: Luminous Pure White
@@ -115,7 +116,7 @@ const SKIN_PALETTES: Record<CubeSkinId, SkinPalette> = {
     crystalDark: 0xeaf2fc,
     crystalLight: 0xf6faff,
     crystalEmissive: 0xbfd4ee,
-    crystalOpacity: 0.80,
+    crystalOpacity: 0.95,
     edgeColor: 0x64748b,
     gridColor: 0x94a3b8,
     bgDark: 0xdbeafe,
@@ -132,7 +133,7 @@ const SKIN_PALETTES: Record<CubeSkinId, SkinPalette> = {
     crystalDark: 0x164e63,
     crystalLight: 0x0e7490,
     crystalEmissive: 0x083344,
-    crystalOpacity: 0.74,
+    crystalOpacity: 0.92,
     edgeColor: 0xbae6fd,
     gridColor: 0x38bdf8,
     bgDark: 0x071a29,
@@ -149,7 +150,7 @@ const SKIN_PALETTES: Record<CubeSkinId, SkinPalette> = {
     crystalDark: 0x15151a,
     crystalLight: 0x22222b,
     crystalEmissive: 0x09090d,
-    crystalOpacity: 0.82,
+    crystalOpacity: 0.95,
     edgeColor: 0xf59e0b,
     gridColor: 0x78350f,
     bgDark: 0x09090d,
@@ -622,18 +623,20 @@ function filletControlPoints(
         const dot = inDir.dot(outDir);
 
         if (dot < 0.92) {
-          const r = Math.min(FILLET_RADIUS, inLen * 0.35, outLen * 0.35);
+          const r = Math.min(FILLET_RADIUS, inLen * 0.4, outLen * 0.4);
           const pA = curr.pos.clone().addScaledVector(inDir, -r);
           const pB = curr.pos.clone().addScaledVector(outDir, r);
-          const pMid = pA
-            .clone()
-            .multiplyScalar(0.25)
-            .addScaledVector(curr.pos, 0.5)
-            .addScaledVector(pB, 0.25);
-
-          smoothPts.push({ pos: pA, normal: curr.normal.clone() });
-          smoothPts.push({ pos: pMid, normal: curr.normal.clone() });
-          smoothPts.push({ pos: pB, normal: curr.normal.clone() });
+          // 5-point smooth quadratic Bezier corner arc for silky fluid arrow bends
+          for (let step = 0; step <= 4; step++) {
+            const t = step / 4;
+            const omt = 1 - t;
+            const pt = pA
+              .clone()
+              .multiplyScalar(omt * omt)
+              .addScaledVector(curr.pos, 2 * omt * t)
+              .addScaledVector(pB, t * t);
+            smoothPts.push({ pos: pt, normal: curr.normal.clone() });
+          }
           continue;
         }
       }
@@ -901,21 +904,21 @@ function buildPolycubeExteriorGeometry(voxels: Vec3Int[]): {
   return { shellGeo, gridLineGeo };
 }
 
-/** Bold, sculpted 3D dart arrowhead pointing along +Z, flat on XZ plane (+Y = surface normal) */
+/** Sleek, refined 3D dart arrowhead pointing along +Z, flat on XZ plane (+Y = surface normal) */
 function createArrowheadGeometry(): THREE.ExtrudeGeometry {
   const shape = new THREE.Shape();
-  shape.moveTo(0, 0.255);
-  shape.lineTo(0.18, -0.135);
-  shape.lineTo(0, -0.058);
-  shape.lineTo(-0.18, -0.135);
+  shape.moveTo(0, 0.235);
+  shape.lineTo(0.132, -0.118);
+  shape.lineTo(0, -0.044);
+  shape.lineTo(-0.132, -0.118);
   shape.closePath();
 
   const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: 0.072,
+    depth: 0.044,
     bevelEnabled: true,
-    bevelThickness: 0.016,
-    bevelSize: 0.013,
-    bevelSegments: 3,
+    bevelThickness: 0.014,
+    bevelSize: 0.01,
+    bevelSegments: 5,
   });
   geo.center();
   geo.rotateX(Math.PI / 2);
@@ -945,13 +948,15 @@ function createChevronGeometry(): THREE.ExtrudeGeometry {
   return geo;
 }
 
-function createInstancedNeonMaterial(emissiveIntensity: number, roughness: number, metalness: number): THREE.MeshStandardMaterial {
-  const mat = new THREE.MeshStandardMaterial({
+function createInstancedNeonMaterial(emissiveIntensity: number, roughness: number, metalness: number): THREE.MeshPhysicalMaterial {
+  const mat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
     emissive: 0xffffff,
     emissiveIntensity,
     roughness,
     metalness,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.1,
   });
   mat.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -962,7 +967,7 @@ function createInstancedNeonMaterial(emissiveIntensity: number, roughness: numbe
       #endif`
     );
   };
-  mat.customProgramCacheKey = () => `instanced-neon-v1-${emissiveIntensity}`;
+  mat.customProgramCacheKey = () => `instanced-neon-v2-${emissiveIntensity}`;
   return mat;
 }
 
@@ -990,6 +995,7 @@ export class ArrowSceneEngine {
   private mechanicsGroup: THREE.Group;
   private statusGroup: THREE.Group;
   private crystalShellMesh: THREE.Mesh | null = null;
+  private cubeOpacityMode: CubeOpacityMode = 'frosted';
   private currentDifficulty: DifficultyTier = 'Easy';
   private currentLevelNum = 1;
   private starField: THREE.Points;
@@ -1247,9 +1253,9 @@ export class ArrowSceneEngine {
     this.previewBeacon.renderOrder = 10;
     this.puzzleGroup.add(this.previewBeacon);
 
-    // Shared geometries
-    this.segGeo = new THREE.CylinderGeometry(TUBE_RADIUS, TUBE_RADIUS, 1, 14);
-    this.jointGeo = new THREE.SphereGeometry(TUBE_RADIUS * 1.015, 14, 10);
+    // Shared high-smoothness fine geometries
+    this.segGeo = new THREE.CylinderGeometry(TUBE_RADIUS, TUBE_RADIUS, 1, 22);
+    this.jointGeo = new THREE.SphereGeometry(TUBE_RADIUS * 1.01, 20, 14);
     this.headGeo = createArrowheadGeometry();
     this.hitGeo = new THREE.BoxGeometry(0.94, 0.28, 0.94);
 
@@ -1490,6 +1496,11 @@ export class ArrowSceneEngine {
     this.applySkinAndTheme();
   }
 
+  public setCubeOpacityMode(opacityMode: CubeOpacityMode): void {
+    this.cubeOpacityMode = opacityMode;
+    this.applySkinAndTheme();
+  }
+
   private getActiveRubikPalette(): RubikLevelPalette {
     const idx = Math.abs(this.currentLevelNum - 1) % RUBIK_LEVEL_PALETTES.length;
     return RUBIK_LEVEL_PALETTES[idx];
@@ -1558,15 +1569,35 @@ export class ArrowSceneEngine {
     const shellEmissive = isRubik
       ? (this.theme === 'dark' ? 0x0c1322 : 0x162238)
       : (pal.crystalEmissive ?? (this.theme === 'dark' ? atmos.crystalEmissive : 0x1b154c));
-    const shellOpacity =
+    const baseFrostedOpacity =
       pal.crystalOpacity ??
       (isRubik
         ? this.theme === 'dark'
-          ? 0.78
-          : 0.76
+          ? 0.94
+          : 0.93
         : this.theme === 'dark'
-        ? 0.76
-        : 0.74);
+        ? 0.93
+        : 0.92);
+    const shellOpacity =
+      this.cubeOpacityMode === 'solid'
+        ? 1.0
+        : this.cubeOpacityMode === 'crystal'
+        ? Math.max(0.76, baseFrostedOpacity - 0.14)
+        : baseFrostedOpacity;
+    const shellTransparent = this.cubeOpacityMode !== 'solid';
+    const shellDepthWrite = this.cubeOpacityMode !== 'crystal';
+    const innerEdgeOpacity =
+      this.cubeOpacityMode === 'solid'
+        ? 0
+        : this.cubeOpacityMode === 'crystal'
+        ? isInk
+          ? 0.14
+          : 0.18
+        : isInk
+        ? 0.1
+        : this.theme === 'dark'
+        ? 0.14
+        : 0.11;
     const edgeHex =
       pal.edgeColor ??
       (isRubik
@@ -1585,8 +1616,11 @@ export class ArrowSceneEngine {
         const mat = child.material as THREE.MeshPhysicalMaterial;
         mat.color.setHex(shellColor);
         mat.emissive.setHex(shellEmissive);
-        mat.emissiveIntensity = isInk ? 0.16 : isRubik ? 0.14 : 0.32;
+        mat.emissiveIntensity = isInk ? 0.14 : isRubik ? 0.13 : 0.28;
+        mat.transparent = shellTransparent;
         mat.opacity = shellOpacity;
+        mat.depthWrite = shellDepthWrite;
+        mat.needsUpdate = true;
       }
       if (child instanceof THREE.LineSegments && child.userData.isCrystalEdge) {
         const mat = child.material as THREE.LineBasicMaterial;
@@ -1596,7 +1630,8 @@ export class ArrowSceneEngine {
       if (child instanceof THREE.LineSegments && child.userData.isCrystalInnerEdge) {
         const mat = child.material as THREE.LineBasicMaterial;
         mat.color.setHex(edgeHex);
-        mat.opacity = isInk ? 0.08 : this.theme === 'dark' ? 0.11 : 0.09;
+        mat.opacity = innerEdgeOpacity;
+        child.visible = innerEdgeOpacity > 0.005;
       }
       if (child instanceof THREE.LineSegments && child.userData.isCrystalGrid) {
         const mat = child.material as THREE.LineBasicMaterial;
@@ -2193,22 +2228,22 @@ export class ArrowSceneEngine {
 
     const atmos = TIER_ATMOSPHERE[puzzle.difficulty] || TIER_ATMOSPHERE.Easy;
 
-    // 1. Translucent Frosted Rubik Crystal Shell (depthWrite: false at renderOrder 4 so opposite-face arrows softly ghost through!)
+    // 1. Semi-Opaque Frosted Rubik Shell (depthWrite: true blocks cluttered back-face arrows while faint inner edges show opposite contour)
     const { shellGeo, gridLineGeo } = buildPolycubeExteriorGeometry(puzzle.voxels);
 
     const frostedCrystalMat = new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
       vertexColors: true,
       emissive: this.theme === 'dark' ? atmos.crystalEmissive : 0x162238,
-      emissiveIntensity: 0.14,
-      roughness: 0.28,
-      metalness: 0.1,
-      clearcoat: 0.85,
-      clearcoatRoughness: 0.18,
-      transparent: true,
-      opacity: this.theme === 'dark' ? 0.78 : 0.76,
+      emissiveIntensity: 0.13,
+      roughness: 0.32,
+      metalness: 0.08,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.22,
+      transparent: this.cubeOpacityMode !== 'solid',
+      opacity: this.cubeOpacityMode === 'solid' ? 1.0 : this.cubeOpacityMode === 'crystal' ? 0.8 : 0.94,
       depthTest: true,
-      depthWrite: false,
+      depthWrite: this.cubeOpacityMode !== 'crystal',
       polygonOffset: true,
       polygonOffsetFactor: 1,
       polygonOffsetUnits: 1,
@@ -2216,7 +2251,7 @@ export class ArrowSceneEngine {
     });
     const frostedShell = new THREE.Mesh(shellGeo, frostedCrystalMat);
     frostedShell.userData.isCrystalShell = true;
-    frostedShell.renderOrder = 4;
+    frostedShell.renderOrder = 2;
     this.crystalShellMesh = frostedShell;
     this.crystalGroup.add(frostedShell);
 
@@ -2224,13 +2259,14 @@ export class ArrowSceneEngine {
     const innerEdgesMat = new THREE.LineBasicMaterial({
       color: this.theme === 'dark' ? atmos.edge : 0x6366f1,
       transparent: true,
-      opacity: this.theme === 'dark' ? 0.11 : 0.09,
+      opacity: this.cubeOpacityMode === 'solid' ? 0 : this.theme === 'dark' ? 0.14 : 0.11,
       depthTest: false,
       depthWrite: false,
     });
     const innerEdgeLines = new THREE.LineSegments(edgesGeo, innerEdgesMat);
     innerEdgeLines.userData.isCrystalInnerEdge = true;
-    innerEdgeLines.renderOrder = 1;
+    innerEdgeLines.renderOrder = 4;
+    innerEdgeLines.visible = this.cubeOpacityMode !== 'solid';
     this.crystalGroup.add(innerEdgeLines);
 
     const edgesMat = new THREE.LineBasicMaterial({
@@ -2242,7 +2278,7 @@ export class ArrowSceneEngine {
     });
     const edgeLines = new THREE.LineSegments(edgesGeo.clone(), edgesMat);
     edgeLines.userData.isCrystalEdge = true;
-    edgeLines.renderOrder = 5;
+    edgeLines.renderOrder = 3;
     this.crystalGroup.add(edgeLines);
 
     const gridMat = new THREE.LineBasicMaterial({
@@ -2254,7 +2290,7 @@ export class ArrowSceneEngine {
     });
     const gridLines = new THREE.LineSegments(gridLineGeo, gridMat);
     gridLines.userData.isCrystalGrid = true;
-    gridLines.renderOrder = 5;
+    gridLines.renderOrder = 3;
     this.crystalGroup.add(gridLines);
 
     // 2. Build 3D Obstacles & 2-Face Golden Edge Rails
@@ -2307,9 +2343,9 @@ export class ArrowSceneEngine {
         bodyLen = built.bodyLen;
       }
 
-      // Reserve enough segment & joint capacity to handle curved redirect/rail runways smoothly!
-      const segCap = Math.max(baseSpine.length + 14, staticSegs.length + 10);
-      const jointCap = Math.max(segCap + 1, staticJoints.length + 10);
+      // Reserve enough segment & joint capacity to handle 5-point Bezier fillets + curved redirect/rail runways smoothly!
+      const segCap = Math.max(baseSpine.length + 28, staticSegs.length + 14);
+      const jointCap = Math.max(segCap + 1, staticJoints.length + 14);
       const headCount = heads.length;
 
       return { arrow, heads, baseSpine, bodyLen, staticSegs, staticJoints, staticHeads, segCap, jointCap, headCount };
@@ -2329,15 +2365,15 @@ export class ArrowSceneEngine {
 
     const segInst = new THREE.InstancedMesh(this.segGeo, this.arrowBodyMat, Math.max(1, totalSegs));
     segInst.frustumCulled = false;
-    segInst.renderOrder = 3;
+    segInst.renderOrder = 5;
 
     const jointInst = new THREE.InstancedMesh(this.jointGeo, this.arrowBodyMat, Math.max(1, totalJoints));
     jointInst.frustumCulled = false;
-    jointInst.renderOrder = 3;
+    jointInst.renderOrder = 5;
 
     const headInst = new THREE.InstancedMesh(this.headGeo, this.arrowHeadMat, Math.max(1, totalHeads));
     headInst.frustumCulled = false;
-    headInst.renderOrder = 3;
+    headInst.renderOrder = 5;
 
     const hitInst = new THREE.InstancedMesh(this.hitGeo, this.hitMat, Math.max(1, totalHits));
     hitInst.frustumCulled = false;

@@ -26,7 +26,24 @@ import {
   Unsubscribe,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { CubeSkinId, LeaderboardEntry, PlayerState, PvPMatch } from '../types/game';
+import {
+  AccountStatus,
+  AdminRoleRecord,
+  AdminUserRecord,
+  CmsAnnouncement,
+  CmsAnnouncementCategory,
+  CmsBannerTone,
+  CmsFeaturedCube,
+  CmsGameConfig,
+  CubeSkinId,
+  CustomShapeId,
+  LeaderboardEntry,
+  PlayerState,
+  PvPMatch,
+  UserRole,
+} from '../types/game';
+
+export const BOOTSTRAP_ADMIN_EMAIL = 'taminhnghia.com@gmail.com';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -131,13 +148,25 @@ function sanitizeIdList(ids: string[], maxItems: number): string[] {
   return ids.filter((id) => validPattern.test(id)).slice(0, maxItems);
 }
 
-/** Loads private user profile from Firestore */
-export async function loadCloudProfile(uid: string): Promise<Partial<PlayerState> | null> {
+/** Loads private user profile from Firestore (including optional admin-managed moderation fields) */
+export async function loadCloudProfile(
+  uid: string
+): Promise<(Partial<PlayerState> & {
+  role?: UserRole;
+  accountStatus?: AccountStatus;
+  banReason?: string;
+  adminNote?: string;
+}) | null> {
   const path = `users/${uid}`;
   try {
     const snap = await getDoc(doc(db, 'users', uid));
     if (!snap.exists()) return null;
-    return snap.data() as Partial<PlayerState>;
+    return snap.data() as Partial<PlayerState> & {
+      role?: UserRole;
+      accountStatus?: AccountStatus;
+      banReason?: string;
+      adminNote?: string;
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
@@ -152,7 +181,12 @@ export async function syncCloudProfile(uid: string, state: PlayerState): Promise
     ? {
         level: sanitizeInt(state.activePuzzle.level, 1, 100000),
         mode: state.activePuzzle.mode === 'timed' ? 'timed' : 'endless',
-        remainingIds: state.activePuzzle.remainingIds.slice(0, 500).map((s) => s.slice(0, 32)),
+        remainingIds: (Array.isArray(state.activePuzzle.remainingIds)
+          ? state.activePuzzle.remainingIds
+          : []
+        )
+          .slice(0, 500)
+          .map((s) => String(s).slice(0, 32)),
         score: sanitizeInt(state.activePuzzle.score, 0, 100000000),
         combo: sanitizeInt(state.activePuzzle.combo, 0, 1000),
         elapsedSec: sanitizeInt(state.activePuzzle.elapsedSec, 0, 86400),
@@ -170,6 +204,10 @@ export async function syncCloudProfile(uid: string, state: PlayerState): Promise
     validSkins.includes(state.activeSkin) && safeUnlockedSkins.includes(state.activeSkin)
       ? state.activeSkin
       : 'neon';
+  const safeLanguage = (['vi', 'en', 'ja', 'ko'] as const).includes(state.language)
+    ? state.language
+    : 'vi';
+  const safeTheme = state.theme === 'light' || state.theme === 'dark' ? state.theme : 'dark';
 
   const baseProfile = {
     uid,
@@ -201,29 +239,114 @@ export async function syncCloudProfile(uid: string, state: PlayerState): Promise
           .map((n) => sanitizeInt(n, 1, 20))
       )
     ).slice(0, 20),
+    claimedCmsPostIds: sanitizeIdList(state.claimedCmsPostIds || [], 100),
+    unlockedLevels: Array.from(
+      new Set<number>(
+        (state.unlockedLevels || [1])
+          .filter((n) => typeof n === 'number' && Number.isFinite(n))
+          .map((n) => sanitizeInt(n, 1, 100000))
+      )
+    )
+      .sort((a, b) => a - b)
+      .slice(0, 300),
+    completedLevels: Array.from(
+      new Set<number>(
+        (state.completedLevels || [])
+          .filter((n) => typeof n === 'number' && Number.isFinite(n))
+          .map((n) => sanitizeInt(n, 1, 100000))
+      )
+    )
+      .sort((a, b) => a - b)
+      .slice(0, 300),
+    levelStars: Object.fromEntries(
+      Object.entries(state.levelStars || {})
+        .filter(([k, v]) => /^\d{1,6}$/.test(k) && typeof v === 'number' && Number.isFinite(v))
+        .slice(0, 300)
+        .map(([k, v]) => [k, sanitizeInt(v, 1, 3)])
+    ),
+    totalCheckInDays: sanitizeInt(state.totalCheckInDays ?? 0, 0, 100000),
+    totalCheckInCoins: sanitizeInt(state.totalCheckInCoins ?? 0, 0, 100000000),
+    dailyIncomeDate: (state.dailyIncomeDate || '').slice(0, 16),
+    dailyLevelsClearedToday: sanitizeInt(state.dailyLevelsClearedToday ?? 0, 0, 1000),
+    claimedIncomeMilestones: Array.from(
+      new Set<number>(
+        (state.claimedIncomeMilestones || [])
+          .filter((n) => typeof n === 'number' && Number.isFinite(n))
+          .map((n) => sanitizeInt(n, 1, 50))
+      )
+    ).slice(0, 10),
+    lastLuckySpinDate: (state.lastLuckySpinDate || '').slice(0, 16),
+    remindersEnabled: Boolean(state.remindersEnabled),
+    reminderHour: sanitizeInt(state.reminderHour ?? 19, 0, 23),
+    heartFullNotify: Boolean(state.heartFullNotify ?? true),
+    lastActivePlatform: (state.lastActivePlatform || 'Web').trim().slice(0, 32),
+    lastSyncedAtMs: sanitizeInt(Date.now(), 0, 9999999999999),
     totalScore: sanitizeInt(state.totalScore, 0, 1000000000),
     bestTimedScore: sanitizeInt(state.bestTimedScore, 0, 100000000),
     pvpWins: sanitizeInt(state.pvpWins, 0, 1000000),
     blocksClearedTotal: sanitizeInt(state.blocksClearedTotal, 0, 100000000),
-    language: state.language,
-    theme: state.theme,
-    friendIds: sanitizeIdList(state.friendIds, 50),
+    language: safeLanguage,
+    theme: safeTheme,
+    friendIds: sanitizeIdList(state.friendIds || [], 50),
     dailyMissionDate: (state.dailyMissionDate || '').slice(0, 16),
-    dailyMissions: state.dailyMissions.slice(0, 5),
+    dailyMissions: (Array.isArray(state.dailyMissions) ? state.dailyMissions : []).slice(0, 5),
     activePuzzle: safeActive,
   };
 
   const userPath = `users/${uid}`;
+  let diagInfo: Record<string, unknown> = {};
   try {
     const userRef = doc(db, 'users', uid);
     const existing = await getDoc(userRef);
     if (existing.exists()) {
-      const { uid: _u, ...updatable } = baseProfile;
-      await updateDoc(userRef, {
-        ...updatable,
-        updatedAt: serverTimestamp(),
-      });
+      const existingData = existing.data() as Record<string, unknown>;
+      const hasValidCreatedAt =
+        existingData.createdAt != null &&
+        typeof (existingData.createdAt as { toMillis?: unknown }).toMillis === 'function';
+      const allowedKeys = new Set([
+        ...Object.keys(baseProfile),
+        'role',
+        'accountStatus',
+        'banReason',
+        'adminNote',
+        'createdAt',
+        'updatedAt',
+      ]);
+      const extraKeys = Object.keys(existingData).filter((k) => !allowedKeys.has(k));
+      const needsRewrite =
+        extraKeys.length > 0 || !hasValidCreatedAt || existingData.uid !== uid;
+
+      diagInfo = {
+        mode: needsRewrite ? 'setDoc-heal' : 'updateDoc',
+        hasValidCreatedAt,
+        existingUidMatches: existingData.uid === uid,
+        extraKeys,
+        existingKeysCount: Object.keys(existingData).length,
+        hasActivePuzzle: baseProfile.activePuzzle != null,
+        levelStarsCount: Object.keys(baseProfile.levelStars).length,
+      };
+
+      if (needsRewrite) {
+        const preserved: Record<string, unknown> = {
+          createdAt: hasValidCreatedAt ? existingData.createdAt : serverTimestamp(),
+        };
+        for (const k of ['role', 'accountStatus', 'banReason', 'adminNote'] as const) {
+          if (k in existingData && existingData[k] !== undefined) preserved[k] = existingData[k];
+        }
+        await setDoc(userRef, {
+          ...baseProfile,
+          ...preserved,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const { uid: _u, ...updatable } = baseProfile;
+        await updateDoc(userRef, {
+          ...updatable,
+          updatedAt: serverTimestamp(),
+        });
+      }
     } else {
+      diagInfo = { mode: 'setDoc-create', payloadKeysCount: Object.keys(baseProfile).length };
       await setDoc(userRef, {
         ...baseProfile,
         createdAt: serverTimestamp(),
@@ -231,6 +354,7 @@ export async function syncCloudProfile(uid: string, state: PlayerState): Promise
       });
     }
   } catch (error) {
+    console.warn('syncCloudProfile schema diagnostics:', JSON.stringify(diagInfo));
     handleFirestoreError(error, OperationType.WRITE, userPath);
   }
 
@@ -460,6 +584,572 @@ export async function cancelWaitingPvPMatch(matchId: string): Promise<void> {
   const path = `matches/${matchId}`;
   try {
     await deleteDoc(doc(db, 'matches', matchId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ============================================================================
+// ADMIN RBAC, USER MANAGEMENT & LIVE CMS APIs
+// ============================================================================
+
+export const DEFAULT_CMS_CONFIG: CmsGameConfig = {
+  configId: 'global',
+  maintenanceMode: false,
+  maintenanceMessage: 'Hệ thống đang bảo trì nâng cấp máy chủ. Vui lòng quay lại sau ít phút!',
+  bannerEnabled: false,
+  bannerText: '',
+  bannerTone: 'event',
+  coinRewardMultiplier: 1,
+  startingCoins: 250,
+  dailyRewardBonusCoins: 0,
+  featuredEventTitle: '',
+  isPublic: true,
+  updatedBy: 'system',
+};
+
+/** Checks whether the signed-in user is Bootstrapped Super Admin or listed in /admins/{uid} */
+export async function checkIsAdmin(user: User | null): Promise<boolean> {
+  if (!user || !user.emailVerified) return false;
+  if (user.email === BOOTSTRAP_ADMIN_EMAIL) return true;
+  const path = `admins/${user.uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'admins', user.uid));
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
+
+/** Live public subscription to global CMS configuration (/cms_config/global) */
+export function subscribeCmsConfig(onUpdate: (cfg: CmsGameConfig) => void): Unsubscribe {
+  const path = 'cms_config/global';
+  return onSnapshot(
+    doc(db, 'cms_config', 'global'),
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(DEFAULT_CMS_CONFIG);
+      } else {
+        onUpdate({ ...DEFAULT_CMS_CONFIG, ...(snap.data() as Partial<CmsGameConfig>) });
+      }
+    },
+    (error) => {
+      console.warn('CMS config subscription fallback:', error.message, path);
+      onUpdate(DEFAULT_CMS_CONFIG);
+    }
+  );
+}
+
+/** Live public subscription to published CMS announcements & gift posts */
+export function subscribePublishedAnnouncements(
+  onUpdate: (posts: CmsAnnouncement[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'cms_announcements'),
+    where('isPublished', '==', true),
+    limit(25)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => d.data() as CmsAnnouncement);
+      list.sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        return (b.updatedAt?.seconds ?? 0) - (a.updatedAt?.seconds ?? 0);
+      });
+      onUpdate(list);
+    },
+    (error) => {
+      console.warn('CMS announcements subscription fallback:', error.message);
+      onUpdate([]);
+    }
+  );
+}
+
+/** Live public subscription to published Admin-curated Featured 3D Cubes */
+export function subscribePublishedFeaturedCubes(
+  onUpdate: (cubes: CmsFeaturedCube[]) => void
+): Unsubscribe {
+  const q = query(collection(db, 'cms_levels'), where('isPublished', '==', true), limit(20));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => d.data() as CmsFeaturedCube);
+      list.sort((a, b) => (b.updatedAt?.seconds ?? 0) - (a.updatedAt?.seconds ?? 0));
+      onUpdate(list);
+    },
+    (error) => {
+      console.warn('CMS featured cubes subscription fallback:', error.message);
+      onUpdate([]);
+    }
+  );
+}
+
+/** Admin: Fetch all registered user profiles from /users */
+export async function adminFetchAllUsers(maxRows = 150): Promise<AdminUserRecord[]> {
+  const path = 'users';
+  try {
+    const q = query(collection(db, 'users'), limit(maxRows));
+    const snap = await getDocs(q);
+    const list = snap.docs.map((d) => d.data() as AdminUserRecord);
+    list.sort((a, b) => (b.updatedAt?.seconds ?? 0) - (a.updatedAt?.seconds ?? 0));
+    return list;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+/** Admin: Fetch all delegated admin records from /admins */
+export async function adminFetchAdminRegistry(): Promise<AdminRoleRecord[]> {
+  const path = 'admins';
+  try {
+    const q = query(collection(db, 'admins'), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as AdminRoleRecord);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export interface AdminUserUpdatePatch {
+  displayName?: string;
+  role?: UserRole;
+  accountStatus?: AccountStatus;
+  banReason?: string;
+  adminNote?: string;
+  currentLevel?: number;
+  highestLevel?: number;
+  coins?: number;
+  hearts?: number;
+  maxHearts?: number;
+  hints?: number;
+  bombs?: number;
+  scans?: number;
+  wands?: number;
+  unlockedSkins?: CubeSkinId[];
+}
+
+/** Admin: Update a player's inventory, level, role, or ban status (+ sync /admins & /leaderboard) */
+export async function adminUpdateUser(
+  targetUid: string,
+  patch: AdminUserUpdatePatch
+): Promise<void> {
+  const adminUid = auth.currentUser?.uid;
+  if (!adminUid) throw new Error('Not authenticated');
+  const cleanUid = targetUid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const path = `users/${cleanUid}`;
+
+  const validRoles: UserRole[] = ['player', 'vip', 'moderator', 'admin'];
+  const validSkins: CubeSkinId[] = ['neon', 'ink', 'arctic', 'luxury'];
+
+  const safePayload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+
+  if (patch.displayName !== undefined) {
+    safePayload.displayName = sanitizeDisplayName(patch.displayName);
+  }
+  if (patch.role !== undefined && validRoles.includes(patch.role)) {
+    safePayload.role = patch.role;
+  }
+  if (patch.accountStatus === 'active' || patch.accountStatus === 'banned') {
+    safePayload.accountStatus = patch.accountStatus;
+  }
+  if (patch.banReason !== undefined) {
+    safePayload.banReason = String(patch.banReason).trim().slice(0, 160);
+  }
+  if (patch.adminNote !== undefined) {
+    safePayload.adminNote = String(patch.adminNote).trim().slice(0, 200);
+  }
+  if (patch.currentLevel !== undefined) {
+    safePayload.currentLevel = sanitizeInt(patch.currentLevel, 1, 100000);
+  }
+  if (patch.highestLevel !== undefined) {
+    safePayload.highestLevel = sanitizeInt(patch.highestLevel, 1, 100000);
+  }
+  if (patch.coins !== undefined) {
+    safePayload.coins = sanitizeInt(patch.coins, 0, 100000000);
+  }
+  if (patch.hearts !== undefined) {
+    safePayload.hearts = sanitizeInt(patch.hearts, 0, 20);
+  }
+  if (patch.maxHearts !== undefined) {
+    safePayload.maxHearts = sanitizeInt(patch.maxHearts, 3, 10);
+  }
+  if (patch.hints !== undefined) {
+    safePayload.hints = sanitizeInt(patch.hints, 0, 10000);
+  }
+  if (patch.bombs !== undefined) {
+    safePayload.bombs = sanitizeInt(patch.bombs, 0, 10000);
+  }
+  if (patch.scans !== undefined) {
+    safePayload.scans = sanitizeInt(patch.scans, 0, 10000);
+  }
+  if (patch.wands !== undefined) {
+    safePayload.wands = sanitizeInt(patch.wands, 0, 10000);
+  }
+  if (patch.unlockedSkins !== undefined) {
+    safePayload.unlockedSkins = Array.from(
+      new Set<CubeSkinId>([
+        'neon',
+        ...patch.unlockedSkins.filter((s): s is CubeSkinId => validSkins.includes(s)),
+      ])
+    ).slice(0, 10);
+  }
+
+  try {
+    await updateDoc(doc(db, 'users', cleanUid), safePayload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  // Synchronize /admins/{uid} RBAC registry whenever role changes
+  if (patch.role !== undefined) {
+    const adminRef = doc(db, 'admins', cleanUid);
+    const adminPath = `admins/${cleanUid}`;
+    try {
+      if (patch.role === 'admin' || patch.role === 'moderator') {
+        const existingAdm = await getDoc(adminRef);
+        const safeName = sanitizeDisplayName(patch.displayName || 'Admin');
+        if (existingAdm.exists()) {
+          await updateDoc(adminRef, {
+            displayName: safeName,
+            role: patch.role,
+            grantedBy: adminUid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(adminRef, {
+            uid: cleanUid,
+            displayName: safeName,
+            role: patch.role,
+            grantedBy: adminUid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } else {
+        const existingAdm = await getDoc(adminRef);
+        if (existingAdm.exists()) {
+          await deleteDoc(adminRef);
+        }
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, adminPath);
+    }
+  }
+
+  // Synchronize displayName / highestLevel on public leaderboard if it exists
+  if (patch.displayName !== undefined || patch.highestLevel !== undefined) {
+    try {
+      const lbRef = doc(db, 'leaderboard', cleanUid);
+      const lbSnap = await getDoc(lbRef);
+      if (lbSnap.exists()) {
+        const lbUpdate: Record<string, unknown> = { updatedAt: serverTimestamp() };
+        if (patch.displayName !== undefined) {
+          const cleanName = sanitizeDisplayName(patch.displayName);
+          lbUpdate.displayName = cleanName;
+          lbUpdate.avatarInitials = getInitials(cleanName);
+        }
+        if (patch.highestLevel !== undefined) {
+          lbUpdate.highestLevel = sanitizeInt(patch.highestLevel, 1, 100000);
+        }
+        await updateDoc(lbRef, lbUpdate);
+      }
+    } catch {
+      // Non-critical leaderboard sync fallback
+    }
+  }
+}
+
+/** Admin: Delete a user's cloud profile, leaderboard entry, and delegated admin grant */
+export async function adminDeleteUser(targetUid: string): Promise<void> {
+  const cleanUid = targetUid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const path = `users/${cleanUid}`;
+  try {
+    await deleteDoc(doc(db, 'users', cleanUid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+  try {
+    await deleteDoc(doc(db, 'leaderboard', cleanUid));
+  } catch {
+    // Ignore if leaderboard entry does not exist
+  }
+  try {
+    await deleteDoc(doc(db, 'admins', cleanUid));
+  } catch {
+    // Ignore if admin grant does not exist
+  }
+}
+
+/** Admin: Save Global CMS Live-Ops Configuration (/cms_config/global) */
+export async function adminSaveCmsConfig(
+  input: Omit<CmsGameConfig, 'configId' | 'isPublic' | 'updatedBy'>
+): Promise<void> {
+  const adminUid = auth.currentUser?.uid;
+  if (!adminUid) throw new Error('Not authenticated');
+  const path = 'cms_config/global';
+  const validTones: CmsBannerTone[] = ['info', 'promo', 'warning', 'event'];
+  const safeTone: CmsBannerTone = validTones.includes(input.bannerTone) ? input.bannerTone : 'event';
+
+  const fields = {
+    maintenanceMode: Boolean(input.maintenanceMode),
+    maintenanceMessage: String(input.maintenanceMessage || '').trim().slice(0, 240),
+    bannerEnabled: Boolean(input.bannerEnabled),
+    bannerText: String(input.bannerText || '').trim().slice(0, 180),
+    bannerTone: safeTone,
+    coinRewardMultiplier: sanitizeInt(input.coinRewardMultiplier, 1, 5),
+    startingCoins: sanitizeInt(input.startingCoins, 0, 100000),
+    dailyRewardBonusCoins: sanitizeInt(input.dailyRewardBonusCoins, 0, 10000),
+    featuredEventTitle: String(input.featuredEventTitle || '').trim().slice(0, 80),
+    updatedBy: adminUid,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const ref = doc(db, 'cms_config', 'global');
+    const existing = await getDoc(ref);
+    if (existing.exists()) {
+      await updateDoc(ref, fields);
+    } else {
+      await setDoc(ref, {
+        configId: 'global',
+        isPublic: true,
+        ...fields,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+/** Admin: Fetch ALL CMS announcements (including drafts) */
+export async function adminFetchAllAnnouncements(): Promise<CmsAnnouncement[]> {
+  const path = 'cms_announcements';
+  try {
+    const q = query(collection(db, 'cms_announcements'), limit(80));
+    const snap = await getDocs(q);
+    const list = snap.docs.map((d) => d.data() as CmsAnnouncement);
+    list.sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      return (b.updatedAt?.seconds ?? 0) - (a.updatedAt?.seconds ?? 0);
+    });
+    return list;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+/** Admin: Create or update a CMS announcement / live gift post */
+export async function adminSaveAnnouncement(
+  input: {
+    postId?: string;
+    title: string;
+    body: string;
+    category: CmsAnnouncementCategory;
+    giftCoins: number;
+    giftWands: number;
+    isPublished: boolean;
+    pinned: boolean;
+    authorName: string;
+  },
+  isNew: boolean
+): Promise<string> {
+  const adminUid = auth.currentUser?.uid;
+  if (!adminUid) throw new Error('Not authenticated');
+  const postId = isNew
+    ? `post_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+    : String(input.postId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  const path = `cms_announcements/${postId}`;
+
+  const validCats: CmsAnnouncementCategory[] = ['event', 'update', 'notice', 'gift'];
+  const safeCat: CmsAnnouncementCategory = validCats.includes(input.category)
+    ? input.category
+    : 'notice';
+  const safeTitle = String(input.title || '').trim().slice(0, 100) || 'Thông báo';
+  const safeBody = String(input.body || '').trim().slice(0, 1000) || '...';
+  const safeAuthorName = sanitizeDisplayName(input.authorName || 'Admin');
+
+  try {
+    const ref = doc(db, 'cms_announcements', postId);
+    if (isNew) {
+      await setDoc(ref, {
+        postId,
+        title: safeTitle,
+        body: safeBody,
+        category: safeCat,
+        giftCoins: sanitizeInt(input.giftCoins, 0, 50000),
+        giftWands: sanitizeInt(input.giftWands, 0, 50),
+        isPublished: Boolean(input.isPublished),
+        pinned: Boolean(input.pinned),
+        authorId: adminUid,
+        authorName: safeAuthorName,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        title: safeTitle,
+        body: safeBody,
+        category: safeCat,
+        giftCoins: sanitizeInt(input.giftCoins, 0, 50000),
+        giftWands: sanitizeInt(input.giftWands, 0, 50),
+        isPublished: Boolean(input.isPublished),
+        pinned: Boolean(input.pinned),
+        authorName: safeAuthorName,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return postId;
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+/** Admin: Delete a CMS announcement */
+export async function adminDeleteAnnouncement(postId: string): Promise<void> {
+  const cleanId = postId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  const path = `cms_announcements/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'cms_announcements', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+/** Admin: Fetch ALL CMS curated featured 3D cubes (including drafts) */
+export async function adminFetchAllFeaturedCubes(): Promise<CmsFeaturedCube[]> {
+  const path = 'cms_levels';
+  try {
+    const q = query(collection(db, 'cms_levels'), limit(60));
+    const snap = await getDocs(q);
+    const list = snap.docs.map((d) => d.data() as CmsFeaturedCube);
+    list.sort((a, b) => (b.updatedAt?.seconds ?? 0) - (a.updatedAt?.seconds ?? 0));
+    return list;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+/** Admin: Create or update an official Featured 3D Cube */
+export async function adminSaveFeaturedCube(
+  input: {
+    levelId?: string;
+    name: string;
+    shape: CustomShapeId;
+    seed: number;
+    stopCount: number;
+    redirectCount: number;
+    portalPairs: number;
+    railCount: number;
+    multiHeadDensity: 'low' | 'medium' | 'high';
+    rewardCoins: number;
+    isPublished: boolean;
+  },
+  isNew: boolean
+): Promise<string> {
+  const adminUid = auth.currentUser?.uid;
+  if (!adminUid) throw new Error('Not authenticated');
+  const levelId = isNew
+    ? `cube_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+    : String(input.levelId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  const path = `cms_levels/${levelId}`;
+
+  const validShapes: CustomShapeId[] = [
+    'cube3',
+    'cube4',
+    'cube5',
+    'cube6',
+    'lshape',
+    'tarch',
+    'frame',
+    'cross',
+  ];
+  const safeShape: CustomShapeId = validShapes.includes(input.shape) ? input.shape : 'cube4';
+  const safeDensity: 'low' | 'medium' | 'high' =
+    input.multiHeadDensity === 'low' || input.multiHeadDensity === 'high'
+      ? input.multiHeadDensity
+      : 'medium';
+  const safeName = sanitizeDisplayName(input.name || 'Official Cube');
+
+  const fields = {
+    name: safeName,
+    shape: safeShape,
+    seed: sanitizeInt(input.seed, 1, 2147483647),
+    stopCount: sanitizeInt(input.stopCount, 0, 12),
+    redirectCount: sanitizeInt(input.redirectCount, 0, 12),
+    portalPairs: sanitizeInt(input.portalPairs, 0, 4),
+    railCount: sanitizeInt(input.railCount, 0, 12),
+    multiHeadDensity: safeDensity,
+    rewardCoins: sanitizeInt(input.rewardCoins, 0, 10000),
+    isPublished: Boolean(input.isPublished),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const ref = doc(db, 'cms_levels', levelId);
+    if (isNew) {
+      await setDoc(ref, {
+        levelId,
+        ...fields,
+        authorId: adminUid,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, fields);
+    }
+    return levelId;
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+/** Admin: Delete a curated Featured 3D Cube */
+export async function adminDeleteFeaturedCube(levelId: string): Promise<void> {
+  const cleanId = levelId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  const path = `cms_levels/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'cms_levels', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+/** Admin: Fetch PvP rooms for moderation */
+export async function adminFetchAllMatches(maxRows = 50): Promise<PvPMatch[]> {
+  const path = 'matches';
+  try {
+    const q = query(collection(db, 'matches'), limit(maxRows));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as PvPMatch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+/** Admin: Force-close an active/waiting PvP room */
+export async function adminForceCloseMatch(matchId: string): Promise<void> {
+  const cleanId = matchId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
+  const path = `matches/${cleanId}`;
+  try {
+    await updateDoc(doc(db, 'matches', cleanId), {
+      status: 'finished',
+      winnerId: '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+/** Admin: Delete any PvP room */
+export async function adminDeleteMatch(matchId: string): Promise<void> {
+  const cleanId = matchId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
+  const path = `matches/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'matches', cleanId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

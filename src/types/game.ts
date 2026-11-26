@@ -6,6 +6,8 @@ export type ThemeMode = 'light' | 'dark';
 
 export type CubeSkinId = 'neon' | 'ink' | 'arctic' | 'luxury';
 
+export type CubeOpacityMode = 'frosted' | 'solid' | 'crystal';
+
 export type MechanicTutorialId =
   | 'dual'
   | 'triple'
@@ -176,17 +178,29 @@ export interface PlayerState {
   loginStreakDay: number;
   lastLoginClaimDate: string;
   claimedPassTiers: number[];
+  claimedCmsPostIds: string[];
+  totalCheckInDays: number;
+  totalCheckInCoins: number;
+  dailyIncomeDate: string;
+  dailyLevelsClearedToday: number;
+  claimedIncomeMilestones: number[];
+  lastLuckySpinDate: string;
   totalScore: number;
   bestTimedScore: number;
   pvpWins: number;
   blocksClearedTotal: number;
   language: Language;
   theme: ThemeMode;
+  cubeOpacityMode: CubeOpacityMode;
   soundEnabled: boolean;
   musicEnabled: boolean;
   musicStyle: MusicStyle;
   hapticsEnabled: boolean;
   remindersEnabled: boolean;
+  reminderHour: number;
+  heartFullNotify: boolean;
+  lastActivePlatform: string;
+  lastSyncedAtMs: number;
   friendIds: string[];
   unlockedLevels: number[];
   completedLevels: number[];
@@ -194,6 +208,96 @@ export interface PlayerState {
   dailyMissions: DailyMission[];
   activePuzzle: ActivePuzzleSnapshot | null;
   localUpdatedAt: number;
+}
+
+export type UserRole = 'player' | 'vip' | 'moderator' | 'admin';
+export type AccountStatus = 'active' | 'banned';
+
+export interface AdminUserRecord {
+  uid: string;
+  displayName: string;
+  role?: UserRole;
+  accountStatus?: AccountStatus;
+  banReason?: string;
+  adminNote?: string;
+  currentLevel: number;
+  highestLevel: number;
+  coins: number;
+  hearts: number;
+  maxHearts: number;
+  regenLevel: number;
+  hints: number;
+  bombs: number;
+  scans: number;
+  wands?: number;
+  activeSkin?: CubeSkinId;
+  unlockedSkins?: CubeSkinId[];
+  totalScore: number;
+  bestTimedScore: number;
+  pvpWins: number;
+  blocksClearedTotal: number;
+  language: Language;
+  theme: ThemeMode;
+  updatedAt?: { seconds?: number; toDate?: () => Date } | null;
+  createdAt?: { seconds?: number; toDate?: () => Date } | null;
+}
+
+export interface AdminRoleRecord {
+  uid: string;
+  displayName: string;
+  role: 'admin' | 'moderator';
+  grantedBy: string;
+}
+
+export type CmsBannerTone = 'info' | 'promo' | 'warning' | 'event';
+
+export interface CmsGameConfig {
+  configId: string;
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  bannerEnabled: boolean;
+  bannerText: string;
+  bannerTone: CmsBannerTone;
+  coinRewardMultiplier: number;
+  startingCoins: number;
+  dailyRewardBonusCoins: number;
+  featuredEventTitle: string;
+  isPublic: boolean;
+  updatedBy: string;
+}
+
+export type CmsAnnouncementCategory = 'event' | 'update' | 'notice' | 'gift';
+
+export interface CmsAnnouncement {
+  postId: string;
+  title: string;
+  body: string;
+  category: CmsAnnouncementCategory;
+  giftCoins: number;
+  giftWands: number;
+  isPublished: boolean;
+  pinned: boolean;
+  authorId: string;
+  authorName: string;
+  createdAt?: { seconds?: number; toDate?: () => Date } | null;
+  updatedAt?: { seconds?: number; toDate?: () => Date } | null;
+}
+
+export interface CmsFeaturedCube {
+  levelId: string;
+  name: string;
+  shape: CustomShapeId;
+  seed: number;
+  stopCount: number;
+  redirectCount: number;
+  portalPairs: number;
+  railCount: number;
+  multiHeadDensity: 'low' | 'medium' | 'high';
+  rewardCoins: number;
+  isPublished: boolean;
+  authorId: string;
+  createdAt?: { seconds?: number; toDate?: () => Date } | null;
+  updatedAt?: { seconds?: number; toDate?: () => Date } | null;
 }
 
 export interface LeaderboardEntry {

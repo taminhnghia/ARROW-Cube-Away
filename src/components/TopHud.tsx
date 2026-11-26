@@ -19,9 +19,12 @@ import {
   PenTool,
   Menu,
   X,
+  Megaphone,
+  ShieldCheck,
+  LogIn,
 } from 'lucide-react';
 import { Translations } from '../i18n/translations';
-import { GameMode, MusicStyle, PvPMatch } from '../types/game';
+import { CmsGameConfig, GameMode, MusicStyle, PvPMatch } from '../types/game';
 
 interface TopHudProps {
   t: Translations;
@@ -41,7 +44,10 @@ interface TopHudProps {
   timeRemainingSec: number | null;
   isOnline: boolean;
   isSignedIn: boolean;
+  isAdmin?: boolean;
   unclaimedMissionsCount: number;
+  unclaimedNewsCount?: number;
+  cmsConfig?: CmsGameConfig;
   activePvPMatch: PvPMatch | null;
   ghostProgress: number | null;
   currentUid: string;
@@ -53,6 +59,9 @@ interface TopHudProps {
   onOpenLeaderboard: () => void;
   onOpenMissions: () => void;
   onOpenPvP: () => void;
+  onOpenNews?: () => void;
+  onOpenAdmin?: () => void;
+  onSignIn?: () => void;
   onOpenSettings: () => void;
   onSendCheer?: (emoji: string) => void;
 }
@@ -75,7 +84,10 @@ export const TopHud: React.FC<TopHudProps> = ({
   timeRemainingSec,
   isOnline,
   isSignedIn,
+  isAdmin = false,
   unclaimedMissionsCount,
+  unclaimedNewsCount = 0,
+  cmsConfig,
   activePvPMatch,
   ghostProgress,
   currentUid,
@@ -87,10 +99,30 @@ export const TopHud: React.FC<TopHudProps> = ({
   onOpenLeaderboard,
   onOpenMissions,
   onOpenPvP,
+  onOpenNews,
+  onOpenAdmin,
+  onSignIn,
   onOpenSettings,
   onSendCheer,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [dismissedBannerText, setDismissedBannerText] = useState<string | null>(null);
+
+  const totalMobileBadge = unclaimedMissionsCount + unclaimedNewsCount;
+  const showLiveBanner = Boolean(
+    cmsConfig?.bannerEnabled &&
+      cmsConfig.bannerText.trim() &&
+      dismissedBannerText !== cmsConfig.bannerText
+  );
+
+  const bannerToneClass =
+    cmsConfig?.bannerTone === 'warning'
+      ? 'border-rose-300/90 dark:border-rose-800/80 bg-rose-50/95 dark:bg-rose-950/95 text-rose-800 dark:text-rose-200'
+      : cmsConfig?.bannerTone === 'promo'
+      ? 'border-amber-300/90 dark:border-amber-800/80 bg-amber-50/95 dark:bg-amber-950/95 text-amber-900 dark:text-amber-200'
+      : cmsConfig?.bannerTone === 'event'
+      ? 'border-fuchsia-300/90 dark:border-fuchsia-800/80 bg-fuchsia-50/95 dark:bg-fuchsia-950/95 text-fuchsia-900 dark:text-fuchsia-200'
+      : 'border-sky-300/90 dark:border-sky-800/80 bg-sky-50/95 dark:bg-sky-950/95 text-sky-900 dark:text-sky-200';
 
   const clearedCount = Math.max(0, totalBlocks - blocksRemaining);
   const progressPct = totalBlocks > 0 ? Math.round((clearedCount / totalBlocks) * 100) : 0;
@@ -243,25 +275,40 @@ export const TopHud: React.FC<TopHudProps> = ({
           )}
         </div>
 
-        {/* Right: Mobile Quick Menu Trigger (40x40px touch target + notification badge) */}
-        <button
-          type="button"
-          onClick={() => setMobileMenuOpen((v) => !v)}
-          aria-label="Menu"
-          aria-expanded={mobileMenuOpen}
-          className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors cursor-pointer ${
-            mobileMenuOpen
-              ? 'bg-blue-600 text-white'
-              : 'bg-slate-100 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
-          }`}
-        >
-          {mobileMenuOpen ? <X className="h-4.5 w-4.5" /> : <Menu className="h-4.5 w-4.5" />}
-          {!mobileMenuOpen && unclaimedMissionsCount > 0 && (
-            <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-blue-600 px-1 font-mono-tabular text-[10px] font-bold text-white shadow-sm">
-              {unclaimedMissionsCount}
-            </span>
+        {/* Right: Mobile Admin CMS quick button (for admins) + Mobile Quick Menu Trigger */}
+        <div className="flex items-center gap-1 shrink-0">
+          {isAdmin && onOpenAdmin && (
+            <button
+              type="button"
+              onClick={onOpenAdmin}
+              aria-label="Admin CMS"
+              title="Mở Admin CMS"
+              className="flex h-10 items-center gap-1 rounded-lg bg-indigo-600 px-2 text-[11px] font-bold text-white shadow-sm active:scale-[0.97] transition-all cursor-pointer"
+            >
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+              <span>CMS</span>
+            </button>
           )}
-        </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((v) => !v)}
+            aria-label="Menu"
+            aria-expanded={mobileMenuOpen}
+            className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+              mobileMenuOpen
+                ? 'bg-blue-600 text-white'
+                : 'bg-slate-100 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+            }`}
+          >
+            {mobileMenuOpen ? <X className="h-4.5 w-4.5" /> : <Menu className="h-4.5 w-4.5" />}
+            {!mobileMenuOpen && totalMobileBadge > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-blue-600 px-1 font-mono-tabular text-[10px] font-bold text-white shadow-sm">
+                {totalMobileBadge}
+              </span>
+            )}
+          </button>
+        </div>
       </div>
 
       {/* ==================== MOBILE QUICK MENU SHEET (< md) ==================== */}
@@ -300,6 +347,39 @@ export const TopHud: React.FC<TopHudProps> = ({
 
           {/* 2-Column Touch-Friendly Navigation Grid (>= 44px hitboxes) */}
           <div className="grid grid-cols-2 gap-2">
+            {!isSignedIn && onSignIn && (
+              <button
+                type="button"
+                onClick={() => runMobileAction(onSignIn)}
+                disabled={!isOnline}
+                className="col-span-2 flex min-h-[46px] items-center justify-between gap-2.5 rounded-xl bg-blue-600 px-3.5 py-2 text-left text-xs font-bold text-white shadow-sm active:scale-[0.98] disabled:opacity-50 transition-all cursor-pointer"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <LogIn className="h-4 w-4 shrink-0" />
+                  <span className="truncate">Đăng nhập Google (Lưu tiến độ / Admin)</span>
+                </span>
+                <span className="shrink-0 rounded-md bg-white/20 px-1.5 py-0.5 text-[10px] font-extrabold">
+                  SYNC
+                </span>
+              </button>
+            )}
+
+            {isAdmin && onOpenAdmin && (
+              <button
+                type="button"
+                onClick={() => runMobileAction(onOpenAdmin)}
+                className="col-span-2 flex min-h-[46px] items-center justify-between gap-2.5 rounded-xl border border-indigo-400/70 dark:border-indigo-700 bg-indigo-600 px-3.5 py-2 text-left text-xs font-bold text-white shadow-sm active:scale-[0.98] transition-all cursor-pointer"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <ShieldCheck className="h-4 w-4 shrink-0" />
+                  <span className="truncate">Admin CMS &amp; Quản lý người dùng</span>
+                </span>
+                <span className="shrink-0 rounded-md bg-white/20 px-1.5 py-0.5 text-[10px] font-extrabold">
+                  CMS
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => runMobileAction(onOpenLevels)}
@@ -382,10 +462,28 @@ export const TopHud: React.FC<TopHudProps> = ({
               <span className="truncate">{t.shop}</span>
             </button>
 
+            {onOpenNews && (
+              <button
+                type="button"
+                onClick={() => runMobileAction(onOpenNews)}
+                className="relative flex min-h-[46px] items-center gap-2.5 rounded-xl border border-amber-200/80 dark:border-amber-900/70 bg-amber-50/70 dark:bg-amber-950/30 px-3 py-2 text-left text-xs font-semibold text-amber-800 dark:text-amber-200 active:scale-[0.98] transition-all cursor-pointer"
+              >
+                <Megaphone className="h-4 w-4 text-amber-500 shrink-0" />
+                <span className="truncate">Tin &amp; Quà</span>
+                {unclaimedNewsCount > 0 && (
+                  <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 font-mono-tabular text-[10px] font-bold text-slate-950">
+                    {unclaimedNewsCount}
+                  </span>
+                )}
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => runMobileAction(onOpenSettings)}
-              className="flex min-h-[46px] items-center gap-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 px-3 py-2 text-left text-xs font-semibold text-slate-800 dark:text-slate-100 active:scale-[0.98] transition-all cursor-pointer"
+              className={`flex min-h-[46px] items-center gap-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 px-3 py-2 text-left text-xs font-semibold text-slate-800 dark:text-slate-100 active:scale-[0.98] transition-all cursor-pointer ${
+                onOpenNews ? '' : ''
+              }`}
             >
               {isOnline && isSignedIn ? (
                 <Cloud className="h-4 w-4 text-emerald-500 shrink-0" />
@@ -602,6 +700,47 @@ export const TopHud: React.FC<TopHudProps> = ({
             <ShoppingBag className="h-4 w-4" />
           </button>
 
+          {onOpenNews && (
+            <button
+              onClick={onOpenNews}
+              aria-label="Tin tức & Quà tặng"
+              title="Tin tức, Quà tặng & Khối 3D Nổi Bật"
+              className="relative flex h-9 w-9 items-center justify-center rounded-lg text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40 transition-colors cursor-pointer"
+            >
+              <Megaphone className="h-4 w-4" />
+              {unclaimedNewsCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 font-mono-tabular text-[10px] font-bold text-slate-950">
+                  {unclaimedNewsCount}
+                </span>
+              )}
+            </button>
+          )}
+
+          {!isSignedIn && onSignIn && (
+            <button
+              onClick={onSignIn}
+              disabled={!isOnline}
+              aria-label={t.signInGoogle}
+              title="Đăng nhập Google để đồng bộ đa thiết bị & truy cập Admin CMS"
+              className="flex h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-2.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <LogIn className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden lg:inline">Đăng nhập</span>
+            </button>
+          )}
+
+          {isAdmin && onOpenAdmin && (
+            <button
+              onClick={onOpenAdmin}
+              aria-label="Admin CMS"
+              title="Admin CMS & Quản lý người dùng"
+              className="flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-2.5 text-xs font-bold text-white hover:bg-indigo-700 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <ShieldCheck className="h-4 w-4 shrink-0" />
+              <span className="hidden lg:inline">CMS</span>
+            </button>
+          )}
+
           <button
             onClick={onOpenSettings}
             aria-label={t.settings}
@@ -619,6 +758,30 @@ export const TopHud: React.FC<TopHudProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Live Global CMS Announcement Banner */}
+      {showLiveBanner && cmsConfig && (
+        <div
+          className={`pointer-events-auto relative z-10 mx-auto mt-1.5 flex max-w-6xl items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-[11px] sm:text-xs font-semibold shadow-sm ${bannerToneClass}`}
+        >
+          <button
+            type="button"
+            onClick={() => onOpenNews?.()}
+            className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
+          >
+            <Megaphone className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{cmsConfig.bannerText}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setDismissedBannerText(cmsConfig.bannerText)}
+            aria-label="Đóng thông báo"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md opacity-75 hover:opacity-100 cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Live PvP Duel Progress Bar */}
       {showPvPBar && (

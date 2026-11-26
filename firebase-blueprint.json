@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Private player progress, inventory, upgrades, and cloud-synced puzzle state.",
+      "description": "Private player progress, inventory, upgrades, cloud-synced puzzle state, and admin-managed account moderation metadata.",
       "type": "object",
       "properties": {
         "uid": {
@@ -15,6 +15,22 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 40
+        },
+        "role": {
+          "type": "string",
+          "enum": ["player", "vip", "moderator", "admin"]
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["active", "banned"]
+        },
+        "banReason": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 200
         },
         "currentLevel": {
           "type": "integer"
@@ -82,6 +98,54 @@
         "claimedPassTiers": {
           "type": "array"
         },
+        "claimedCmsPostIds": {
+          "type": "array"
+        },
+        "unlockedLevels": {
+          "type": "array"
+        },
+        "completedLevels": {
+          "type": "array"
+        },
+        "levelStars": {
+          "type": "object"
+        },
+        "totalCheckInDays": {
+          "type": "integer"
+        },
+        "totalCheckInCoins": {
+          "type": "integer"
+        },
+        "dailyIncomeDate": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "dailyLevelsClearedToday": {
+          "type": "integer"
+        },
+        "claimedIncomeMilestones": {
+          "type": "array"
+        },
+        "lastLuckySpinDate": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "remindersEnabled": {
+          "type": "boolean"
+        },
+        "reminderHour": {
+          "type": "integer"
+        },
+        "heartFullNotify": {
+          "type": "boolean"
+        },
+        "lastActivePlatform": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "lastSyncedAtMs": {
+          "type": "integer"
+        },
         "totalScore": {
           "type": "integer"
         },
@@ -146,6 +210,276 @@
         "friendIds",
         "dailyMissionDate",
         "dailyMissions",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRoleRecord": {
+      "title": "AdminRoleRecord",
+      "description": "Trusted RBAC registry mapping delegated Admin/Moderator UIDs.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "moderator"]
+        },
+        "grantedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "role",
+        "grantedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CmsGameConfig": {
+      "title": "CmsGameConfig",
+      "description": "Global live-ops game configuration managed in Admin CMS (maintenance mode, broadcast banner, reward multipliers).",
+      "type": "object",
+      "properties": {
+        "configId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "maintenanceMode": {
+          "type": "boolean"
+        },
+        "maintenanceMessage": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "bannerEnabled": {
+          "type": "boolean"
+        },
+        "bannerText": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "bannerTone": {
+          "type": "string",
+          "enum": ["info", "promo", "warning", "event"]
+        },
+        "coinRewardMultiplier": {
+          "type": "integer"
+        },
+        "startingCoins": {
+          "type": "integer"
+        },
+        "dailyRewardBonusCoins": {
+          "type": "integer"
+        },
+        "featuredEventTitle": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "configId",
+        "maintenanceMode",
+        "maintenanceMessage",
+        "bannerEnabled",
+        "bannerText",
+        "bannerTone",
+        "coinRewardMultiplier",
+        "startingCoins",
+        "dailyRewardBonusCoins",
+        "featuredEventTitle",
+        "isPublic",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CmsAnnouncement": {
+      "title": "CmsAnnouncement",
+      "description": "Admin-authored live news, patch notes, and claimable gift events.",
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "category": {
+          "type": "string",
+          "enum": ["event", "update", "notice", "gift"]
+        },
+        "giftCoins": {
+          "type": "integer"
+        },
+        "giftWands": {
+          "type": "integer"
+        },
+        "isPublished": {
+          "type": "boolean"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "postId",
+        "title",
+        "body",
+        "category",
+        "giftCoins",
+        "giftWands",
+        "isPublished",
+        "pinned",
+        "authorId",
+        "authorName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CmsFeaturedCube": {
+      "title": "CmsFeaturedCube",
+      "description": "Admin-curated official 3D puzzle cubes published to all players.",
+      "type": "object",
+      "properties": {
+        "levelId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "shape": {
+          "type": "string",
+          "enum": ["cube3", "cube4", "cube5", "cube6", "lshape", "tarch", "frame", "cross"]
+        },
+        "seed": {
+          "type": "integer"
+        },
+        "stopCount": {
+          "type": "integer"
+        },
+        "redirectCount": {
+          "type": "integer"
+        },
+        "portalPairs": {
+          "type": "integer"
+        },
+        "railCount": {
+          "type": "integer"
+        },
+        "multiHeadDensity": {
+          "type": "string",
+          "enum": ["low", "medium", "high"]
+        },
+        "rewardCoins": {
+          "type": "integer"
+        },
+        "isPublished": {
+          "type": "boolean"
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "levelId",
+        "name",
+        "shape",
+        "seed",
+        "stopCount",
+        "redirectCount",
+        "portalPairs",
+        "railCount",
+        "multiHeadDensity",
+        "rewardCoins",
+        "isPublished",
+        "authorId",
         "createdAt",
         "updatedAt"
       ]
@@ -303,7 +637,23 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Owner-only cloud save document per authenticated user."
+      "description": "Owner-isolated & Admin-managed user profiles and cloud saves."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRoleRecord" },
+      "description": "Trusted RBAC registry of delegated admins and moderators."
+    },
+    "/cms_config/{configId}": {
+      "schema": { "$ref": "#/entities/CmsGameConfig" },
+      "description": "Global Admin CMS live-ops configuration (maintenance mode, banner, reward multipliers)."
+    },
+    "/cms_announcements/{postId}": {
+      "schema": { "$ref": "#/entities/CmsAnnouncement" },
+      "description": "Admin CMS news, event notices, and claimable gift announcements."
+    },
+    "/cms_levels/{levelId}": {
+      "schema": { "$ref": "#/entities/CmsFeaturedCube" },
+      "description": "Admin CMS curated official 3D Rubik cubes published for players."
     },
     "/leaderboard/{userId}": {
       "schema": { "$ref": "#/entities/LeaderboardEntry" },
