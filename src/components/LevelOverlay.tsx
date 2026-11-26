@@ -128,8 +128,8 @@ export const LevelOverlay: React.FC<LevelOverlayProps> = ({
   if (!overlay) return null;
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/45 p-4">
-      <div className="w-full max-w-sm overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#161B22] shadow-xl">
+    <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/45 p-3 sm:p-4">
+      <div className="w-full max-w-sm max-h-[88dvh] overflow-y-auto custom-scroll rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#161B22] shadow-xl">
         {overlay.type === 'level_briefing' && (() => {
           const { puzzle } = overlay;
           const diff = getDifficultyMeta(puzzle.difficulty, t);
@@ -164,7 +164,7 @@ export const LevelOverlay: React.FC<LevelOverlayProps> = ({
           return (
             <>
               <div className={`h-1.5 w-full bg-gradient-to-r ${puzzle.isDaily ? 'from-amber-400 via-fuchsia-500 to-cyan-400' : diff.barClass}`} />
-              <div className="p-6">
+              <div className="p-4 sm:p-6">
                 <div className="flex items-center justify-between gap-2">
                   {puzzle.isDaily ? (
                     <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-950/50 px-2.5 py-1 text-xs font-bold tracking-wide uppercase text-amber-700 dark:text-amber-300">
@@ -350,7 +350,7 @@ export const LevelOverlay: React.FC<LevelOverlayProps> = ({
           return (
             <>
               <div className="h-1.5 w-full bg-gradient-to-r from-amber-400 via-fuchsia-500 to-cyan-400" />
-              <div className="p-6">
+              <div className="p-4 sm:p-6">
                 <div className="flex items-center justify-between">
                   <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400">
                     {overlay.isDaily ? (

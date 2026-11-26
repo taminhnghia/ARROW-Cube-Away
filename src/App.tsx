@@ -1659,7 +1659,7 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      <div className="relative h-screen w-screen overflow-hidden bg-[#F2F5FA] dark:bg-[#0D1117]">
+      <div className="relative h-dvh w-screen overflow-hidden bg-[#F2F5FA] dark:bg-[#0D1117]">
         {/* Isolated Full-Viewport WebGL 3D Canvas Container */}
         <div
           ref={canvasMountRef}
@@ -1744,7 +1744,7 @@ export default function App() {
         {cheerBubble && (
           <div
             key={cheerBubble.key}
-            className="pointer-events-none fixed top-28 left-1/2 z-30 -translate-x-1/2 rounded-full border border-cyan-400/50 bg-[#161B22]/90 px-4 py-1.5 text-sm font-bold text-white shadow-lg whitespace-nowrap"
+            className="pointer-events-none fixed top-[calc(5.8rem+env(safe-area-inset-top))] sm:top-28 left-1/2 z-30 -translate-x-1/2 max-w-[90vw] truncate rounded-full border border-cyan-400/50 bg-[#161B22]/90 px-4 py-1.5 text-xs sm:text-sm font-bold text-white shadow-lg whitespace-nowrap"
           >
             {cheerBubble.text}
           </div>
@@ -1754,7 +1754,7 @@ export default function App() {
         {magnetBanner && (
           <div
             key={magnetBanner.key}
-            className="pointer-events-none fixed top-28 left-1/2 z-30 -translate-x-1/2 rounded-full border border-cyan-400/70 bg-gradient-to-r from-cyan-500 via-sky-500 to-amber-400 px-4 py-1 text-xs font-extrabold tracking-wide text-slate-950 shadow-lg whitespace-nowrap"
+            className="pointer-events-none fixed top-[calc(5.8rem+env(safe-area-inset-top))] sm:top-28 left-1/2 z-30 -translate-x-1/2 max-w-[92vw] truncate rounded-full border border-cyan-400/70 bg-gradient-to-r from-cyan-500 via-sky-500 to-amber-400 px-3.5 py-1 text-[11px] sm:text-xs font-extrabold tracking-wide text-slate-950 shadow-lg whitespace-nowrap"
           >
             ⚡ {t.magnetChainBanner}
           </div>
@@ -1764,7 +1764,7 @@ export default function App() {
         {comboBanner && (
           <div
             key={comboBanner.key}
-            className={`pointer-events-none fixed top-20 left-1/2 z-20 -translate-x-1/2 rounded-full border px-4 py-1 text-xs font-extrabold tracking-wide shadow-md whitespace-nowrap ${
+            className={`pointer-events-none fixed top-[calc(3.9rem+env(safe-area-inset-top))] sm:top-20 left-1/2 z-20 -translate-x-1/2 max-w-[90vw] truncate rounded-full border px-3.5 py-1 text-[11px] sm:text-xs font-extrabold tracking-wide shadow-md whitespace-nowrap ${
               comboBanner.isFever
                 ? 'border-amber-400/70 bg-amber-500/95 text-slate-950'
                 : 'border-fuchsia-400/40 bg-[#161B22]/90 text-amber-300'
@@ -1778,15 +1778,15 @@ export default function App() {
 
         {/* Non-intrusive Offline Connectivity Notice */}
         {!isOnline && (
-          <div className="fixed top-20 left-1/2 z-20 -translate-x-1/2 flex items-center gap-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/90 px-3.5 py-1.5 text-xs font-medium text-amber-800 dark:text-amber-200 shadow-sm whitespace-nowrap">
+          <div className="fixed top-[calc(3.9rem+env(safe-area-inset-top))] sm:top-20 left-1/2 z-20 -translate-x-1/2 max-w-[92vw] flex items-center gap-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/90 px-3 py-1.5 text-[11px] sm:text-xs font-medium text-amber-800 dark:text-amber-200 shadow-sm whitespace-nowrap">
             <WifiOff className="h-3.5 w-3.5 shrink-0" />
-            <span>{t.offlineBanner}</span>
+            <span className="truncate">{t.offlineBanner}</span>
           </div>
         )}
 
         {/* Transient Toast */}
         {toast && (
-          <div className="pointer-events-none fixed top-20 right-6 z-30 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#161B22] px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 shadow-md">
+          <div className="pointer-events-none fixed top-[calc(3.9rem+env(safe-area-inset-top))] sm:top-20 left-1/2 sm:left-auto sm:right-6 z-30 -translate-x-1/2 sm:translate-x-0 max-w-[90vw] truncate rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#161B22] px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 shadow-md">
             {toast}
           </div>
         )}
@@ -1830,6 +1830,14 @@ export default function App() {
           onUndo={handleUndo}
           onToggleBomb={handleToggleBomb}
           onUseScan={handleUseScan}
+          onZoomIn={() => {
+            soundEngine.playClick();
+            engineRef.current?.zoomCamera(0.82);
+          }}
+          onZoomOut={() => {
+            soundEngine.playClick();
+            engineRef.current?.zoomCamera(1.24);
+          }}
           onResetCamera={() => {
             soundEngine.playClick();
             engineRef.current?.resetCamera();

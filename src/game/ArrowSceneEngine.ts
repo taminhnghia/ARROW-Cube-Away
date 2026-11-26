@@ -1104,8 +1104,11 @@ export class ArrowSceneEngine {
   private grabbedHeadIndex = 0;
   private grabbedStopId: string | null = null;
   private grabbedSpinnerId: string | null = null;
-  private dragMode: 'none' | 'arrow' | 'orbit' = 'none';
+  private dragMode: 'none' | 'arrow' | 'orbit' | 'pinch' = 'none';
   private screenArrowDirs: THREE.Vector2[] = [];
+  private activePointers = new Map<number, { x: number; y: number }>();
+  private pinchStartDist = 0;
+  private pinchStartCamDist = 0;
 
   // Dynamic kinetic shake, directional recoil & FOV punch
   private bombArmed = false;
@@ -1121,6 +1124,7 @@ export class ArrowSceneEngine {
 
   private targetCamPos: THREE.Vector3 | null = null;
   private defaultCamDistance = 9.2;
+  private lastMaxRadius = 1.9;
   private hintTargetId: string | null = null;
   private lastPreMoveSnapshot: BoardUndoSnapshot | null = null;
 
@@ -1444,11 +1448,15 @@ export class ArrowSceneEngine {
     this.controls.enableDamping = !this.isSoftwareGl;
     this.controls.dampingFactor = 0.058;
     this.controls.rotateSpeed = 0.78;
-    this.controls.zoomSpeed = 0.9;
-    this.controls.minDistance = 4.2;
-    this.controls.maxDistance = 72;
+    this.controls.zoomSpeed = 0.95;
+    this.controls.minDistance = 4.0;
+    this.controls.maxDistance = 84;
     this.controls.minPolarAngle = 0.05;
     this.controls.maxPolarAngle = Math.PI - 0.05;
+    this.controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_ROTATE,
+    };
     this.controls.addEventListener('start', () => {
       this.targetCamPos = null;
       this.victoryOrbitTimer = 0;
@@ -2168,6 +2176,10 @@ export class ArrowSceneEngine {
     this.clearCrystal();
     this.clearMechanics();
     this.clearArrows();
+    this.activePointers.clear();
+    this.isPointerDown = false;
+    this.dragMode = 'none';
+    this.controls.enabled = true;
 
     this.currentVoxels = puzzle.voxels;
     this.currentObstacles = puzzle.obstacles ?? [];
@@ -2258,13 +2270,8 @@ export class ArrowSceneEngine {
     }
     this.glowPlane.position.y = minY - 1.45;
     this.glowPlane.scale.setScalar(Math.max(0.85, maxRadius * 0.48));
-    this.defaultCamDistance = Math.max(7.2, maxRadius * 2.5 + 2.3);
-    this.controls.minDistance = Math.max(4.0, maxRadius * 0.92);
-    this.controls.maxDistance = Math.max(36, this.defaultCamDistance * 2.5);
-    if (this.scene.fog instanceof THREE.Fog) {
-      this.scene.fog.near = Math.max(32, this.defaultCamDistance * 2.1);
-      this.scene.fog.far = Math.max(96, this.defaultCamDistance * 5.6);
-    }
+    this.lastMaxRadius = maxRadius;
+    this.updateCameraBoundsForViewport(false);
 
     // 3. Build pooled 3-draw-call InstancedMesh arrows (1-head, 2-head dual, and 3-head triple!)
     const arrowsToBuild = remainingIdsFilter
@@ -2754,9 +2761,45 @@ export class ArrowSceneEngine {
     hitInst.instanceMatrix.needsUpdate = true;
   }
 
+  private updateCameraBoundsForViewport(preserveZoomRatio: boolean): void {
+    const aspect = Math.max(0.35, this.camera.aspect);
+    // Compensate vertical-FOV narrowing on portrait mobile viewports so the cube fits cleanly inside the frame
+    const portraitBoost = aspect < 1 ? Math.min(1.92, 1 / Math.pow(aspect, 0.78)) : 1;
+    const prevDefault = this.defaultCamDistance;
+    this.defaultCamDistance = Math.max(7.2, this.lastMaxRadius * 2.5 + 2.3) * portraitBoost;
+    this.controls.minDistance = Math.max(3.8, this.lastMaxRadius * 0.92);
+    this.controls.maxDistance = Math.max(52, this.defaultCamDistance * 2.9);
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.near = Math.max(36, this.defaultCamDistance * 2.2);
+      this.scene.fog.far = Math.max(115, this.defaultCamDistance * 5.8);
+    }
+    if (preserveZoomRatio && prevDefault > 0.01) {
+      const curDist = this.camera.position.length();
+      const ratio = curDist / prevDefault;
+      const nextDist = THREE.MathUtils.clamp(
+        this.defaultCamDistance * ratio,
+        this.controls.minDistance,
+        this.controls.maxDistance
+      );
+      this.camera.position.setLength(nextDist);
+      this.camera.lookAt(0, 0, 0);
+    }
+  }
+
   public resetCamera(): void {
     const dir = new THREE.Vector3(0.58, 0.44, 0.68).normalize();
     this.targetCamPos = dir.multiplyScalar(this.defaultCamDistance);
+  }
+
+  public zoomCamera(factor: number): void {
+    const basePos = this.targetCamPos ?? this.camera.position;
+    const curDist = Math.max(0.01, basePos.length());
+    const nextDist = THREE.MathUtils.clamp(
+      curDist * factor,
+      this.controls.minDistance,
+      this.controls.maxDistance
+    );
+    this.targetCamPos = basePos.clone().normalize().multiplyScalar(nextDist);
   }
 
   public highlightHint(arrowId: string): void {
@@ -3625,6 +3668,32 @@ export class ArrowSceneEngine {
 
   private onPointerDown = (e: PointerEvent) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+
+    this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    // Multi-touch 2-finger pinch-to-zoom works seamlessly even when fingers touch directly on top of the cube/arrows!
+    if (this.activePointers.size >= 2) {
+      const pts = Array.from(this.activePointers.values());
+      const p1 = pts[0];
+      const p2 = pts[1];
+      this.pinchStartDist = Math.max(12, Math.hypot(p1.x - p2.x, p1.y - p2.y));
+      this.pinchStartCamDist = this.camera.position.length();
+
+      if (this.grabbedEntity) {
+        this.grabbedEntity.state = 'idle';
+        this.grabbedEntity.offset = 0;
+        this.grabbedEntity = null;
+      }
+      this.grabbedStopId = null;
+      this.grabbedSpinnerId = null;
+      this.hidePathPreview();
+      this.targetCamPos = null;
+      this.dragMode = 'pinch';
+      this.isPointerDown = true;
+      this.controls.enabled = false;
+      return;
+    }
+
     this.isPointerDown = true;
     this.pointerId = e.pointerId;
     this.downX = e.clientX;
@@ -3694,7 +3763,27 @@ export class ArrowSceneEngine {
   };
 
   private onPointerMove = (e: PointerEvent) => {
+    if (this.activePointers.has(e.pointerId)) {
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    if (this.dragMode === 'pinch') {
+      if (this.activePointers.size >= 2) {
+        const pts = Array.from(this.activePointers.values());
+        const curDist = Math.max(12, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y));
+        const nextCamDist = THREE.MathUtils.clamp(
+          this.pinchStartCamDist * (this.pinchStartDist / curDist),
+          this.controls.minDistance,
+          this.controls.maxDistance
+        );
+        this.camera.position.setLength(nextCamDist);
+        this.camera.lookAt(0, 0, 0);
+      }
+      return;
+    }
+
     if (!this.isPointerDown) {
+      if (e.pointerType === 'touch') return;
       const now = performance.now();
       if (now - this.lastHoverRaycast > 40) {
         this.lastHoverRaycast = now;
@@ -3834,6 +3923,18 @@ export class ArrowSceneEngine {
   };
 
   private onPointerUp = (e: PointerEvent) => {
+    this.activePointers.delete(e.pointerId);
+
+    if (this.dragMode === 'pinch') {
+      if (this.activePointers.size === 0) {
+        this.isPointerDown = false;
+        this.dragMode = 'none';
+        this.controls.enabled = true;
+        this.controls.update();
+      }
+      return;
+    }
+
     if (!this.isPointerDown || e.pointerId !== this.pointerId) return;
     this.isPointerDown = false;
     this.controls.enabled = true;
@@ -3865,7 +3966,10 @@ export class ArrowSceneEngine {
     const ent = this.grabbedEntity;
     const headIdx = this.grabbedHeadIndex;
     this.grabbedEntity = null;
-    if (!ent) return;
+    if (!ent) {
+      this.dragMode = 'none';
+      return;
+    }
 
     if (this.dragMode === 'arrow') {
       const pull = ent.offset;
@@ -3877,6 +3981,10 @@ export class ArrowSceneEngine {
       this.triggerArrow(ent, headIdx, false);
     }
 
+    if (e.pointerType === 'touch') {
+      this.hidePathPreview();
+    }
+
     this.dragMode = 'none';
   };
 
@@ -3886,6 +3994,7 @@ export class ArrowSceneEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.updateCameraBoundsForViewport(true);
   };
 
   private onContextLost = (e: Event) => {
@@ -3897,12 +4006,23 @@ export class ArrowSceneEngine {
     this.callbacks.onWebGLContextRestored?.();
   };
 
+  private onWindowBlur = () => {
+    this.activePointers.clear();
+    this.isPointerDown = false;
+    this.grabbedEntity = null;
+    this.grabbedStopId = null;
+    this.grabbedSpinnerId = null;
+    this.dragMode = 'none';
+    this.controls.enabled = true;
+  };
+
   private bindEvents(): void {
     const el = this.renderer.domElement;
     el.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
     window.addEventListener('pointercancel', this.onPointerUp);
+    window.addEventListener('blur', this.onWindowBlur);
     window.addEventListener('resize', this.onResize);
     el.addEventListener('webglcontextlost', this.onContextLost);
     el.addEventListener('webglcontextrestored', this.onContextRestored);
@@ -4365,6 +4485,7 @@ export class ArrowSceneEngine {
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
     window.removeEventListener('pointercancel', this.onPointerUp);
+    window.removeEventListener('blur', this.onWindowBlur);
     window.removeEventListener('resize', this.onResize);
     el.removeEventListener('webglcontextlost', this.onContextLost);
     el.removeEventListener('webglcontextrestored', this.onContextRestored);

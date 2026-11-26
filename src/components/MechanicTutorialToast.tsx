@@ -112,11 +112,11 @@ export const MechanicTutorialToast: React.FC<MechanicTutorialToastProps> = ({
   const meta = getMeta();
 
   return (
-    <div className="pointer-events-none fixed bottom-28 left-1/2 z-30 w-[min(460px,92vw)] -translate-x-1/2">
+    <div className="pointer-events-none fixed bottom-[calc(9rem+env(safe-area-inset-bottom))] sm:bottom-28 left-1/2 z-30 w-[min(460px,92vw)] -translate-x-1/2">
       <div
-        className={`pointer-events-auto flex items-center gap-3 rounded-xl border bg-white dark:bg-[#161B22] px-4 py-3 shadow-lg ${meta.accent}`}
+        className={`pointer-events-auto flex items-center gap-2.5 sm:gap-3 rounded-xl border bg-white dark:bg-[#161B22] px-3 py-2.5 sm:px-4 sm:py-3 shadow-lg ${meta.accent}`}
       >
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-800">
+        <div className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-800">
           {meta.icon}
         </div>
         <div className="min-w-0 flex-1">

@@ -120,7 +120,7 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/55 p-4">
-      <div className="flex max-h-[86vh] w-full max-w-2xl flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#161B22] shadow-xl overflow-hidden">
+      <div className="flex max-h-[88dvh] w-full max-w-2xl flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#161B22] shadow-xl overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-6 py-4">
           <div className="flex items-center gap-3">

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Coins,
   Heart,
@@ -17,6 +17,8 @@ import {
   Flame,
   Leaf,
   PenTool,
+  Menu,
+  X,
 } from 'lucide-react';
 import { Translations } from '../i18n/translations';
 import { GameMode, MusicStyle, PvPMatch } from '../types/game';
@@ -88,6 +90,8 @@ export const TopHud: React.FC<TopHudProps> = ({
   onOpenSettings,
   onSendCheer,
 }) => {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
   const clearedCount = Math.max(0, totalBlocks - blocksRemaining);
   const progressPct = totalBlocks > 0 ? Math.round((clearedCount / totalBlocks) * 100) : 0;
 
@@ -138,9 +142,266 @@ export const TopHud: React.FC<TopHudProps> = ({
       ? 'text-fuchsia-600 dark:text-fuchsia-400'
       : 'text-amber-600 dark:text-amber-400';
 
+  const runMobileAction = (fn: () => void) => {
+    setMobileMenuOpen(false);
+    fn();
+  };
+
   return (
-    <header className="pointer-events-none fixed top-0 left-0 right-0 z-20 px-4 pt-3 sm:px-6 sm:pt-4">
-      <div className="pointer-events-auto relative mx-auto flex max-w-6xl items-center justify-between gap-4 overflow-hidden rounded-xl border border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#161B22]/95 px-4 py-2.5 shadow-sm">
+    <header className="pointer-events-none fixed top-0 left-0 right-0 z-20 px-2.5 pt-[max(0.5rem,env(safe-area-inset-top))] sm:px-6 sm:pt-4">
+      {/* Click-outside backdrop when Mobile Quick Menu is open */}
+      {mobileMenuOpen && (
+        <div
+          className="pointer-events-auto fixed inset-0 z-10 bg-slate-950/35 md:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* ==================== MOBILE COMPACT HEADER (< md) ==================== */}
+      <div className="pointer-events-auto relative z-20 mx-auto flex md:hidden max-w-6xl items-center justify-between gap-1.5 overflow-hidden rounded-xl border border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#161B22]/95 px-2.5 py-1.5 shadow-sm">
+        {/* Razor-thin glowing completion progress bar along bottom edge */}
+        <div
+          className="pointer-events-none absolute bottom-0 left-0 h-[2px] bg-gradient-to-r from-fuchsia-500 via-violet-500 to-cyan-400 transition-all duration-300"
+          style={{ width: `${progressPct}%` }}
+        />
+
+        {/* Left: Compact Clickable Stage & Difficulty Selector */}
+        <button
+          type="button"
+          onClick={onOpenLevels}
+          title={t.levelsTitle}
+          className="flex min-h-[38px] min-w-0 items-center gap-1 rounded-lg px-1.5 py-1 text-left hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-[0.98] transition-all cursor-pointer"
+        >
+          <div className="flex flex-col leading-tight min-w-0">
+            <span className="font-display text-xs font-extrabold text-slate-900 dark:text-slate-100 font-mono-tabular whitespace-nowrap">
+              {level === 0 ? t.customCubeLabel : `Lv.${level}`}
+            </span>
+            <span className={`text-[10px] font-bold truncate max-w-[74px] ${difficultyColorClass}`}>
+              {difficultyLabel}
+            </span>
+          </div>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+        </button>
+
+        {/* Center: Clean Uncrowded Core Telemetry */}
+        <div className="flex items-center gap-2 text-xs font-semibold shrink-0">
+          {/* Remaining Arrows Counter */}
+          <div
+            title={`${t.arrowsCountLabel}: ${blocksRemaining} / ${totalBlocks}`}
+            className="flex items-center gap-0.5 rounded-lg border border-fuchsia-200/90 dark:border-fuchsia-800/70 bg-fuchsia-50 dark:bg-fuchsia-950/50 px-1.5 py-1 font-mono-tabular text-[11px] font-bold text-fuchsia-700 dark:text-fuchsia-300 whitespace-nowrap"
+          >
+            <span aria-hidden="true">↗</span>
+            <span>{blocksRemaining}</span>
+            <span className="text-[10px] font-semibold opacity-75">/{totalBlocks}</span>
+          </div>
+
+          {/* Hearts or Zen ∞ */}
+          {mode === 'zen' ? (
+            <div
+              title={t.zenActiveTip}
+              className="flex items-center gap-1 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/50 px-1.5 py-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap"
+            >
+              <Leaf className="h-3.5 w-3.5 text-emerald-500" />
+              <span>∞</span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenShop}
+              title={regenCountdownText ? `${t.regenIn} ${regenCountdownText}` : t.fullHearts}
+              className="flex min-h-[36px] items-center gap-1 text-slate-800 dark:text-slate-200 whitespace-nowrap cursor-pointer"
+            >
+              <Heart className="h-3.5 w-3.5 text-rose-500 fill-rose-500 shrink-0" />
+              <span className="font-mono-tabular text-xs font-bold">
+                {hearts}/{maxHearts}
+              </span>
+            </button>
+          )}
+
+          {/* Timed Countdown OR Coins */}
+          {mode === 'timed' && timeRemainingSec !== null ? (
+            <div
+              className={`flex items-center gap-1 font-mono-tabular text-xs font-bold whitespace-nowrap ${
+                timeRemainingSec <= 10
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : 'text-blue-600 dark:text-blue-400'
+              }`}
+            >
+              <Timer className="h-3.5 w-3.5 shrink-0" />
+              <span>{formatTimer(timeRemainingSec)}</span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenShop}
+              className="flex min-h-[36px] items-center gap-1 text-slate-800 dark:text-slate-200 whitespace-nowrap cursor-pointer"
+            >
+              <Coins className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+              <span className="font-mono-tabular text-xs font-bold">{coins.toLocaleString()}</span>
+            </button>
+          )}
+        </div>
+
+        {/* Right: Mobile Quick Menu Trigger (40x40px touch target + notification badge) */}
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen((v) => !v)}
+          aria-label="Menu"
+          aria-expanded={mobileMenuOpen}
+          className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+            mobileMenuOpen
+              ? 'bg-blue-600 text-white'
+              : 'bg-slate-100 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+          }`}
+        >
+          {mobileMenuOpen ? <X className="h-4.5 w-4.5" /> : <Menu className="h-4.5 w-4.5" />}
+          {!mobileMenuOpen && unclaimedMissionsCount > 0 && (
+            <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-blue-600 px-1 font-mono-tabular text-[10px] font-bold text-white shadow-sm">
+              {unclaimedMissionsCount}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {/* ==================== MOBILE QUICK MENU SHEET (< md) ==================== */}
+      {mobileMenuOpen && (
+        <div className="pointer-events-auto relative z-20 mx-auto mt-2 max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#161B22] p-3.5 shadow-xl md:hidden">
+          {/* Stage Summary Strip */}
+          <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 px-3 py-2 text-xs">
+            <div className="min-w-0">
+              <div className="font-display font-bold text-slate-900 dark:text-slate-100 truncate">
+                {t.appName} · {shapeName}
+              </div>
+              <div className="mt-0.5 flex items-center gap-2 font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                <span>{score.toLocaleString()} pts</span>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-0.5 text-amber-600 dark:text-amber-400 font-semibold">
+                  <Coins className="h-3 w-3" />
+                  {coins.toLocaleString()}
+                </span>
+                {winStreak >= 2 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-0.5 text-orange-500 font-bold">
+                      <Flame className="h-3 w-3 fill-orange-500" />
+                      {winStreak}
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+            {regenCountdownText && mode !== 'zen' && (
+              <span className="shrink-0 font-mono-tabular text-[11px] text-rose-500 font-semibold">
+                +1♥ {regenCountdownText}
+              </span>
+            )}
+          </div>
+
+          {/* 2-Column Touch-Friendly Navigation Grid (>= 44px hitboxes) */}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => runMobileAction(onOpenLevels)}
+              className="flex min-h-[46px] items-center gap-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 px-3 py-2 text-left text-xs font-semibold text-slate-800 dark:text-slate-100 active:scale-[0.98] transition-all cursor-pointer"
+            >
+              <LayoutGrid className="h-4 w-4 text-blue-500 shrink-0" />
+              <span className="truncate">{t.selectLevel}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => runMobileAction(onOpenEditor)}
+              className="flex min-h-[46px] items-center gap-2.5 rounded-xl border border-cyan-200/80 dark:border-cyan-900/70 bg-cyan-50/60 dark:bg-cyan-950/30 px-3 py-2 text-left text-xs font-semibold text-cyan-800 dark:text-cyan-200 active:scale-[0.98] transition-all cursor-pointer"
+            >
+              <PenTool className="h-4 w-4 text-cyan-600 dark:text-cyan-400 shrink-0" />
+              <span className="truncate">{t.cubeEditor}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onCycleMusicStyle}
+              className={`flex min-h-[46px] items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs font-semibold active:scale-[0.98] transition-all cursor-pointer ${
+                musicStyle === 'upbeat'
+                  ? 'border-fuchsia-200 dark:border-fuchsia-800/70 bg-fuchsia-50 dark:bg-fuchsia-950/40 text-fuchsia-700 dark:text-fuchsia-300'
+                  : musicStyle === 'chill'
+                  ? 'border-cyan-200 dark:border-cyan-800/70 bg-cyan-50 dark:bg-cyan-950/40 text-cyan-700 dark:text-cyan-300'
+                  : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {musicStyle === 'chill' ? (
+                <Headphones className="h-4 w-4 shrink-0" />
+              ) : (
+                <Music className="h-4 w-4 shrink-0" />
+              )}
+              <span className="truncate">{musicLabel}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => runMobileAction(onOpenMissions)}
+              className="relative flex min-h-[46px] items-center gap-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 px-3 py-2 text-left text-xs font-semibold text-slate-800 dark:text-slate-100 active:scale-[0.98] transition-all cursor-pointer"
+            >
+              <Target className="h-4 w-4 text-emerald-500 shrink-0" />
+              <span className="truncate">{t.missions}</span>
+              {unclaimedMissionsCount > 0 && (
+                <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1.5 font-mono-tabular text-[10px] font-bold text-white">
+                  {unclaimedMissionsCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => runMobileAction(onOpenPvP)}
+              className={`flex min-h-[46px] items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs font-semibold active:scale-[0.98] transition-all cursor-pointer ${
+                mode === 'pvp'
+                  ? 'border-blue-500 bg-blue-600 text-white'
+                  : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 text-slate-800 dark:text-slate-100'
+              }`}
+            >
+              <Swords className={`h-4 w-4 shrink-0 ${mode === 'pvp' ? 'text-white' : 'text-rose-500'}`} />
+              <span className="truncate">{t.pvpArena}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => runMobileAction(onOpenLeaderboard)}
+              className="flex min-h-[46px] items-center gap-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 px-3 py-2 text-left text-xs font-semibold text-slate-800 dark:text-slate-100 active:scale-[0.98] transition-all cursor-pointer"
+            >
+              <Trophy className="h-4 w-4 text-amber-500 shrink-0" />
+              <span className="truncate">{t.leaderboard}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => runMobileAction(onOpenShop)}
+              className="flex min-h-[46px] items-center gap-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 px-3 py-2 text-left text-xs font-semibold text-slate-800 dark:text-slate-100 active:scale-[0.98] transition-all cursor-pointer"
+            >
+              <ShoppingBag className="h-4 w-4 text-fuchsia-500 shrink-0" />
+              <span className="truncate">{t.shop}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => runMobileAction(onOpenSettings)}
+              className="flex min-h-[46px] items-center gap-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 px-3 py-2 text-left text-xs font-semibold text-slate-800 dark:text-slate-100 active:scale-[0.98] transition-all cursor-pointer"
+            >
+              {isOnline && isSignedIn ? (
+                <Cloud className="h-4 w-4 text-emerald-500 shrink-0" />
+              ) : !isOnline ? (
+                <CloudOff className="h-4 w-4 text-amber-500 shrink-0" />
+              ) : (
+                <Settings className="h-4 w-4 text-slate-500 dark:text-slate-400 shrink-0" />
+              )}
+              <span className="truncate">{t.settings}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== DESKTOP SINGLE-ROW HEADER (>= md) ==================== */}
+      <div className="pointer-events-auto relative mx-auto hidden md:flex max-w-6xl items-center justify-between gap-4 overflow-hidden rounded-xl border border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#161B22]/95 px-4 py-2.5 shadow-sm">
         {/* Razor-thin glowing completion progress bar along bottom edge */}
         <div
           className="pointer-events-none absolute bottom-0 left-0 h-[2px] bg-gradient-to-r from-fuchsia-500 via-violet-500 to-cyan-400 transition-all duration-300"
@@ -152,11 +413,11 @@ export const TopHud: React.FC<TopHudProps> = ({
           <span className="font-display text-base font-extrabold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
             {t.appName}
           </span>
-          <span className="hidden sm:inline text-slate-300 dark:text-slate-700" aria-hidden="true">/</span>
+          <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">/</span>
           <button
             onClick={onOpenLevels}
             title={t.levelsTitle}
-            className="hidden sm:flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer"
+            className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer"
           >
             <span className="font-semibold text-slate-900 dark:text-slate-200 font-mono-tabular">
               {level === 0 ? t.customCubeLabel : `${t.level} ${level}`}
@@ -169,9 +430,8 @@ export const TopHud: React.FC<TopHudProps> = ({
           </button>
         </div>
 
-        {/* Zone 2: Core Gameplay Telemetry (Remaining Arrows, Hearts/Zen, Coins, Timed Clock, Combo) */}
-        <div className="flex items-center gap-3 sm:gap-4 text-xs sm:text-sm font-medium">
-          {/* Prominent Total Remaining Arrows Counter (always visible on mobile & desktop!) */}
+        {/* Zone 2: Core Gameplay Telemetry */}
+        <div className="flex items-center gap-4 text-sm font-medium">
           <div
             title={`${t.arrowsCountLabel}: ${blocksRemaining} / ${totalBlocks}`}
             className="flex items-center gap-1 rounded-lg border border-fuchsia-200/90 dark:border-fuchsia-800/70 bg-fuchsia-50 dark:bg-fuchsia-950/50 px-2 py-0.5 font-mono-tabular text-xs font-bold text-fuchsia-700 dark:text-fuchsia-300 whitespace-nowrap shrink-0"
@@ -183,7 +443,6 @@ export const TopHud: React.FC<TopHudProps> = ({
             </span>
           </div>
 
-          {/* Hearts or Zen Chill ∞ Badge */}
           {mode === 'zen' ? (
             <div
               title={t.zenActiveTip}
@@ -203,14 +462,13 @@ export const TopHud: React.FC<TopHudProps> = ({
                 {hearts}/{maxHearts}
               </span>
               {regenCountdownText && (
-                <span className="hidden md:inline font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                <span className="hidden lg:inline font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
                   ({regenCountdownText})
                 </span>
               )}
             </button>
           )}
 
-          {/* Coins */}
           <button
             onClick={onOpenShop}
             className="flex items-center gap-1.5 text-slate-800 dark:text-slate-200 hover:text-amber-600 dark:hover:text-amber-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -219,7 +477,6 @@ export const TopHud: React.FC<TopHudProps> = ({
             <span className="font-mono-tabular font-semibold">{coins.toLocaleString()}</span>
           </button>
 
-          {/* Timed Countdown */}
           {mode === 'timed' && timeRemainingSec !== null && (
             <div
               className={`flex items-center gap-1.5 font-mono-tabular font-bold whitespace-nowrap shrink-0 ${
@@ -233,19 +490,17 @@ export const TopHud: React.FC<TopHudProps> = ({
             </div>
           )}
 
-          {/* Win Streak indicator when >= 2 */}
           {winStreak >= 2 && (
             <div
               title={t.winStreakLabel}
-              className="hidden sm:flex items-center gap-1 font-mono-tabular text-xs font-bold text-orange-600 dark:text-orange-400 whitespace-nowrap shrink-0"
+              className="flex items-center gap-1 font-mono-tabular text-xs font-bold text-orange-600 dark:text-orange-400 whitespace-nowrap shrink-0"
             >
               <Flame className="h-3.5 w-3.5 fill-orange-500 text-orange-500" />
               <span>{winStreak}</span>
             </div>
           )}
 
-          {/* Score & Combo / Fever x2 */}
-          <div className="hidden lg:flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+          <div className="hidden xl:flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
             <span className="font-mono-tabular text-slate-800 dark:text-slate-200 font-semibold">
               {score.toLocaleString()} pts
             </span>
@@ -268,7 +523,7 @@ export const TopHud: React.FC<TopHudProps> = ({
         </div>
 
         {/* Zone 3: Navigation Actions */}
-        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             onClick={onOpenLevels}
             aria-label={t.selectLevel}
@@ -360,81 +615,64 @@ export const TopHud: React.FC<TopHudProps> = ({
             ) : (
               <Settings className="h-4 w-4" />
             )}
-            <span className="hidden md:inline whitespace-nowrap">{t.settings}</span>
+            <span className="hidden lg:inline whitespace-nowrap">{t.settings}</span>
           </button>
         </div>
       </div>
 
-      {/* Compact mobile progress strip & live PvP Duel Progress Bar */}
-      <div className="mx-auto mt-2 flex max-w-6xl flex-col gap-1.5">
-        {showPvPBar && (
-          <div className="pointer-events-auto rounded-lg border border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#161B22]/95 px-4 py-2 shadow-sm">
-            <div className="flex items-center justify-between gap-4 text-xs font-medium">
-              <div className="flex items-center gap-2 min-w-0 flex-1">
-                <span className="font-semibold text-blue-600 dark:text-blue-400 whitespace-nowrap">
-                  {t.pvpYou}
-                </span>
-                <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                  <div
-                    className="h-full bg-blue-600 transition-all duration-200"
-                    style={{ width: `${progressPct}%` }}
-                  />
-                </div>
-                <span className="font-mono-tabular text-slate-700 dark:text-slate-300 w-9 text-right">
-                  {progressPct}%
-                </span>
+      {/* Live PvP Duel Progress Bar */}
+      {showPvPBar && (
+        <div className="pointer-events-auto relative z-10 mx-auto mt-1.5 max-w-6xl rounded-xl border border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#161B22]/95 px-3 py-2 sm:px-4 shadow-sm">
+          <div className="flex items-center justify-between gap-2 sm:gap-4 text-[11px] sm:text-xs font-medium">
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+              <span className="font-semibold text-blue-600 dark:text-blue-400 whitespace-nowrap">
+                {t.pvpYou}
+              </span>
+              <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                <div
+                  className="h-full bg-blue-600 transition-all duration-200"
+                  style={{ width: `${progressPct}%` }}
+                />
               </div>
-
-              <span className="text-slate-400 font-display font-bold text-[11px]">VS</span>
-
-              <div className="flex items-center gap-2 min-w-0 flex-1">
-                <span className="font-mono-tabular text-slate-700 dark:text-slate-300 w-9">
-                  {rivalPct}%
-                </span>
-                <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                  <div
-                    className="h-full bg-rose-500 transition-all duration-200"
-                    style={{ width: `${rivalPct}%` }}
-                  />
-                </div>
-                <span className="font-semibold text-rose-600 dark:text-rose-400 truncate max-w-24 text-right">
-                  {rivalName}
-                </span>
-              </div>
-
-              {onSendCheer && (
-                <div className="hidden sm:flex items-center gap-1 border-l border-slate-200 dark:border-slate-700 pl-3">
-                  {['🔥', '⚡', '👏', '😎'].map((emoji) => (
-                    <button
-                      key={emoji}
-                      type="button"
-                      onClick={() => onSendCheer(emoji)}
-                      className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-110 transition-transform text-sm cursor-pointer"
-                    >
-                      {emoji}
-                    </button>
-                  ))}
-                </div>
-              )}
+              <span className="font-mono-tabular text-slate-700 dark:text-slate-300 w-8 sm:w-9 text-right">
+                {progressPct}%
+              </span>
             </div>
-          </div>
-        )}
 
-        {/* Mobile-only concise clickable stage line */}
-        <button
-          onClick={onOpenLevels}
-          className="pointer-events-auto flex sm:hidden items-center justify-between px-1 text-xs text-slate-600 dark:text-slate-400 cursor-pointer"
-        >
-          <span className="font-semibold text-slate-900 dark:text-slate-200 font-mono-tabular flex items-center gap-1">
-            {level === 0 ? t.customCubeLabel : `${t.level} ${level}`} ·{' '}
-            <span className={difficultyColorClass}>{difficultyLabel}</span> · {shapeName}
-            <ChevronDown className="h-3 w-3 text-slate-400" />
-          </span>
-          <span className="font-mono-tabular font-semibold text-fuchsia-600 dark:text-fuchsia-400">
-            ↗ {blocksRemaining}/{totalBlocks}
-          </span>
-        </button>
-      </div>
+            <span className="text-slate-400 font-display font-bold text-[10px] sm:text-[11px] shrink-0">VS</span>
+
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+              <span className="font-mono-tabular text-slate-700 dark:text-slate-300 w-8 sm:w-9">
+                {rivalPct}%
+              </span>
+              <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                <div
+                  className="h-full bg-rose-500 transition-all duration-200"
+                  style={{ width: `${rivalPct}%` }}
+                />
+              </div>
+              <span className="font-semibold text-rose-600 dark:text-rose-400 truncate max-w-16 sm:max-w-24 text-right">
+                {rivalName}
+              </span>
+            </div>
+
+            {onSendCheer && (
+              <div className="hidden sm:flex items-center gap-1 border-l border-slate-200 dark:border-slate-700 pl-3">
+                {['🔥', '⚡', '👏', '😎'].map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => onSendCheer(emoji)}
+                    className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-110 transition-transform text-sm cursor-pointer"
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </header>
   );
 };
