@@ -15,6 +15,8 @@ import {
   LayoutGrid,
   ChevronDown,
   Flame,
+  Leaf,
+  PenTool,
 } from 'lucide-react';
 import { Translations } from '../i18n/translations';
 import { GameMode, MusicStyle, PvPMatch } from '../types/game';
@@ -44,6 +46,7 @@ interface TopHudProps {
   musicStyle: MusicStyle;
   onCycleMusicStyle: () => void;
   onOpenLevels: () => void;
+  onOpenEditor: () => void;
   onOpenShop: () => void;
   onOpenLeaderboard: () => void;
   onOpenMissions: () => void;
@@ -77,6 +80,7 @@ export const TopHud: React.FC<TopHudProps> = ({
   musicStyle,
   onCycleMusicStyle,
   onOpenLevels,
+  onOpenEditor,
   onOpenShop,
   onOpenLeaderboard,
   onOpenMissions,
@@ -155,17 +159,17 @@ export const TopHud: React.FC<TopHudProps> = ({
             className="hidden sm:flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer"
           >
             <span className="font-semibold text-slate-900 dark:text-slate-200 font-mono-tabular">
-              {t.level} {level}
+              {level === 0 ? t.customCubeLabel : `${t.level} ${level}`}
             </span>
             <span aria-hidden="true">·</span>
             <span className={`font-semibold ${difficultyColorClass}`}>{difficultyLabel}</span>
             <span aria-hidden="true">·</span>
-            <span>{shapeName}</span>
+            <span className="max-w-28 truncate">{shapeName}</span>
             <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
           </button>
         </div>
 
-        {/* Zone 2: Core Gameplay Telemetry (Remaining Arrows, Hearts, Coins, Timed Clock, Combo) */}
+        {/* Zone 2: Core Gameplay Telemetry (Remaining Arrows, Hearts/Zen, Coins, Timed Clock, Combo) */}
         <div className="flex items-center gap-3 sm:gap-4 text-xs sm:text-sm font-medium">
           {/* Prominent Total Remaining Arrows Counter (always visible on mobile & desktop!) */}
           <div
@@ -179,22 +183,32 @@ export const TopHud: React.FC<TopHudProps> = ({
             </span>
           </div>
 
-          {/* Hearts */}
-          <button
-            onClick={onOpenShop}
-            title={regenCountdownText ? `${t.regenIn} ${regenCountdownText}` : t.fullHearts}
-            className="flex items-center gap-1.5 text-slate-800 dark:text-slate-200 hover:text-rose-600 dark:hover:text-rose-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Heart className="h-4 w-4 text-rose-500 fill-rose-500" />
-            <span className="font-mono-tabular font-semibold">
-              {hearts}/{maxHearts}
-            </span>
-            {regenCountdownText && (
-              <span className="hidden md:inline font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
-                ({regenCountdownText})
+          {/* Hearts or Zen Chill ∞ Badge */}
+          {mode === 'zen' ? (
+            <div
+              title={t.zenActiveTip}
+              className="flex items-center gap-1 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/50 px-2 py-0.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap shrink-0"
+            >
+              <Leaf className="h-3.5 w-3.5 text-emerald-500" />
+              <span>{t.zenBadge}</span>
+            </div>
+          ) : (
+            <button
+              onClick={onOpenShop}
+              title={regenCountdownText ? `${t.regenIn} ${regenCountdownText}` : t.fullHearts}
+              className="flex items-center gap-1.5 text-slate-800 dark:text-slate-200 hover:text-rose-600 dark:hover:text-rose-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Heart className="h-4 w-4 text-rose-500 fill-rose-500" />
+              <span className="font-mono-tabular font-semibold">
+                {hearts}/{maxHearts}
               </span>
-            )}
-          </button>
+              {regenCountdownText && (
+                <span className="hidden md:inline font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                  ({regenCountdownText})
+                </span>
+              )}
+            </button>
+          )}
 
           {/* Coins */}
           <button
@@ -262,6 +276,15 @@ export const TopHud: React.FC<TopHudProps> = ({
             className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <LayoutGrid className="h-4 w-4" />
+          </button>
+
+          <button
+            onClick={onOpenEditor}
+            aria-label={t.cubeEditor}
+            title={t.cubeEditor}
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-cyan-600 dark:text-cyan-400 hover:bg-cyan-50 dark:hover:bg-cyan-950/40 transition-colors cursor-pointer"
+          >
+            <PenTool className="h-4 w-4" />
           </button>
 
           <button
@@ -403,7 +426,8 @@ export const TopHud: React.FC<TopHudProps> = ({
           className="pointer-events-auto flex sm:hidden items-center justify-between px-1 text-xs text-slate-600 dark:text-slate-400 cursor-pointer"
         >
           <span className="font-semibold text-slate-900 dark:text-slate-200 font-mono-tabular flex items-center gap-1">
-            {t.level} {level} · <span className={difficultyColorClass}>{difficultyLabel}</span> · {shapeName}
+            {level === 0 ? t.customCubeLabel : `${t.level} ${level}`} ·{' '}
+            <span className={difficultyColorClass}>{difficultyLabel}</span> · {shapeName}
             <ChevronDown className="h-3 w-3 text-slate-400" />
           </span>
           <span className="font-mono-tabular font-semibold text-fuchsia-600 dark:text-fuchsia-400">

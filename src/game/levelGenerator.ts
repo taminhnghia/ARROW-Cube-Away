@@ -2,6 +2,8 @@ import {
   ArrowBranchSegment,
   ArrowHeadSpec,
   ArrowKind,
+  CustomLevelConfig,
+  CustomShapeId,
   DifficultyTier,
   EdgeRail,
   PuzzleLevel,
@@ -124,7 +126,7 @@ export interface EscapeTraceResult {
   hitObstacleId?: string | null;
   hitWall: boolean;
   distanceSteps: number;
-  /** Surface cells traversed after headCell (including 90° redirects, spinners, reflectors & golden rails) */
+  /** Surface cells traversed after headCell (including redirects, spinners, reflectors, portals & golden rails) */
   pathCells: SurfaceCell[];
   /** Final surface cell right before exiting into open space */
   exitCell: SurfaceCell;
@@ -132,12 +134,20 @@ export interface EscapeTraceResult {
   exitDir: Vec3Int;
   /** Set of traversed surface cell keys (used during constructive generation) */
   rayKeys: Set<string>;
-  /** Number of edge wraps + redirect/spinner/reflect/rail bends encountered */
+  /** Number of edge wraps + redirect/spinner/reflect/portal/rail bends encountered */
   turnsCount: number;
   /** True if the path passed through at least one Stop barrier (when ignored during generation) */
   crossedStop?: boolean;
   /** IDs of rotating 'spinner' pads traversed (each rotates 90° CW after the arrow launches!) */
   crossedSpinnerIds: string[];
+  /** IDs of portal obstacles entered/exited during this escape trace */
+  crossedPortalIds: string[];
+  /** Indices into `pathCells` where `pathCells[idx] -> pathCells[idx + 1]` is a wormhole portal jump */
+  portalJumpIndices: number[];
+  /** All obstacle IDs genuinely traversed on this path (used to guarantee 100% active mechanics!) */
+  touchedObstacleIds: string[];
+  /** All rail IDs / edge keys genuinely traversed on this path */
+  touchedRailKeys: string[];
 }
 
 /**
@@ -169,6 +179,26 @@ export function traceHeadEscapePath(
   const rayKeys = new Set<string>();
   const visitedStates = new Set<string>();
   const crossedSpinnerIds: string[] = [];
+  const crossedPortalIds: string[] = [];
+  const portalJumpIndices: number[] = [];
+  const touchedObstacleIds: string[] = [];
+  const touchedRailKeys: string[] = [];
+  const usedPortalPairs = new Set<string>();
+
+  // Build quick portal pair lookup from obstacleMap
+  const findPortalPartner = (portal: SurfaceObstacle): SurfaceObstacle | undefined => {
+    if (!portal.portalPairId) return undefined;
+    for (const candidate of obstacleMap.values()) {
+      if (
+        candidate.type === 'portal' &&
+        candidate.id !== portal.id &&
+        candidate.portalPairId === portal.portalPairId
+      ) {
+        return candidate;
+      }
+    }
+    return undefined;
+  };
 
   let curCell: SurfaceCell = headCell;
   let curDir: Vec3Int = headDir;
@@ -189,21 +219,35 @@ export function traceHeadEscapePath(
     return true;
   };
 
+  const makeBlockedResult = (
+    blockerId: string | null,
+    hitWall: boolean,
+    distanceSteps: number,
+    hitObstacleId: string | null = null,
+    stopHit = false
+  ): EscapeTraceResult => ({
+    clear: false,
+    blockerId,
+    hitObstacleId,
+    hitWall,
+    distanceSteps,
+    pathCells,
+    exitCell: curCell,
+    exitDir: curDir,
+    rayKeys,
+    turnsCount,
+    crossedStop: crossedStop || stopHit,
+    crossedSpinnerIds,
+    crossedPortalIds,
+    portalJumpIndices,
+    touchedObstacleIds,
+    touchedRailKeys,
+  });
+
   for (let step = 1; step <= 64; step++) {
     const stateKey = `${cellKey(curCell)}>${dirKey(curDir)}`;
     if (visitedStates.has(stateKey)) {
-      return {
-        clear: false,
-        blockerId: null,
-        hitWall: true,
-        distanceSteps: Math.max(0.3, step - 1),
-        pathCells,
-        exitCell: curCell,
-        exitDir: curDir,
-        rayKeys,
-        turnsCount,
-        crossedSpinnerIds,
-      };
+      return makeBlockedResult(null, true, Math.max(0.3, step - 1));
     }
     visitedStates.add(stateKey);
 
@@ -211,18 +255,7 @@ export function traceHeadEscapePath(
     const wallVoxel = addV(addV(curCell.voxel, curCell.normal), curDir);
     if (voxelSet.has(voxelKey(wallVoxel))) {
       const wallCellKey = cellKey({ voxel: wallVoxel, normal: negV(curDir) });
-      return {
-        clear: false,
-        blockerId: occupiedBy.get(wallCellKey) ?? null,
-        hitWall: true,
-        distanceSteps: step - 0.35,
-        pathCells,
-        exitCell: curCell,
-        exitDir: curDir,
-        rayKeys,
-        turnsCount,
-        crossedSpinnerIds,
-      };
+      return makeBlockedResult(occupiedBy.get(wallCellKey) ?? null, true, step - 0.35);
     }
 
     // 2. Check next flat surface cell along curDir
@@ -233,62 +266,50 @@ export function traceHeadEscapePath(
 
       const occ = occupiedBy.get(nk);
       if (occ && !(hasReflected && selfArrowId && occ === selfArrowId)) {
-        return {
-          clear: false,
-          blockerId: occ,
-          hitWall: false,
-          distanceSteps: step - 0.25,
-          pathCells,
-          exitCell: curCell,
-          exitDir: curDir,
-          rayKeys,
-          turnsCount,
-          crossedSpinnerIds,
-        };
+        return makeBlockedResult(occ, false, step - 0.25);
       }
 
       const obs = obstacleMap.get(nk);
       if (obs) {
         if (obs.type === 'stop') {
+          touchedObstacleIds.push(obs.id);
           if (!disabledObstacleIds?.has(obs.id)) {
-            return {
-              clear: false,
-              blockerId: null,
-              hitObstacleId: obs.id,
-              hitWall: true,
-              distanceSteps: step - 0.32,
-              pathCells,
-              exitCell: curCell,
-              exitDir: curDir,
-              rayKeys,
-              turnsCount,
-              crossedStop: true,
-              crossedSpinnerIds,
-            };
+            return makeBlockedResult(null, true, step - 0.32, obs.id, true);
           }
           crossedStop = true;
         }
+        if (obs.type === 'portal' && obs.portalPairId && !usedPortalPairs.has(obs.portalPairId)) {
+          const partner = findPortalPartner(obs);
+          if (partner && partner.dir) {
+            const pk = cellKey(partner.cell);
+            const partnerOcc = occupiedBy.get(pk);
+            if (partnerOcc && !(hasReflected && selfArrowId && partnerOcc === selfArrowId)) {
+              return makeBlockedResult(partnerOcc, false, step - 0.2);
+            }
+            usedPortalPairs.add(obs.portalPairId);
+            touchedObstacleIds.push(obs.id, partner.id);
+            crossedPortalIds.push(obs.id, partner.id);
+            pathCells.push(nextCell);
+            rayKeys.add(nk);
+            portalJumpIndices.push(pathCells.length - 1);
+            pathCells.push(partner.cell);
+            rayKeys.add(pk);
+            curCell = partner.cell;
+            curDir = partner.dir;
+            turnsCount++;
+            continue;
+          }
+        }
         if ((obs.type === 'redirect' || obs.type === 'spinner') && obs.dir) {
+          touchedObstacleIds.push(obs.id);
           const activeDir =
             obs.type === 'spinner' ? (obstacleDirOverrides?.get(obs.id) ?? obs.dir) : obs.dir;
           if (obs.type === 'spinner') {
             crossedSpinnerIds.push(obs.id);
           }
-          // If redirected 180° back, allow rebound over own cells (like a reflector) if selfArrowId is known, else block
           if (dotV(activeDir, negV(curDir)) === 1) {
             if (!selfArrowId) {
-              return {
-                clear: false,
-                blockerId: null,
-                hitWall: true,
-                distanceSteps: step - 0.25,
-                pathCells,
-                exitCell: curCell,
-                exitDir: curDir,
-                rayKeys,
-                turnsCount,
-                crossedSpinnerIds,
-              };
+              return makeBlockedResult(null, true, step - 0.25);
             }
             hasReflected = true;
           }
@@ -302,7 +323,7 @@ export function traceHeadEscapePath(
           continue;
         }
         if (obs.type === 'reflect') {
-          // 180° Coral-Orange Mirror Rebound Pad: bounces arrow cleanly backward!
+          touchedObstacleIds.push(obs.id);
           hasReflected = true;
           pathCells.push(nextCell);
           rayKeys.add(nk);
@@ -316,18 +337,17 @@ export function traceHeadEscapePath(
       // Check 1-Face Golden Bidirectional Track Rail on this cell!
       const faceRail = faceRailMap?.get(nk);
       if (faceRail && faceRail.axisDir) {
+        touchedRailKeys.push(faceRail.id);
         const ax = faceRail.axisDir;
         pathCells.push(nextCell);
         rayKeys.add(nk);
         curCell = nextCell;
         if (dotV(curDir, ax) === 0) {
-          // Entering perpendicular: smoothly channel onto whichever of +ax or -ax is open!
           const plusOpen = isCellImmediatelyClear(nextCell, ax);
           const minusOpen = isCellImmediatelyClear(nextCell, negV(ax));
           curDir = plusOpen || !minusOpen ? ax : negV(ax);
           turnsCount++;
         }
-        // Entering parallel (±ax): glides straight through in BOTH directions!
         continue;
       }
 
@@ -340,69 +360,55 @@ export function traceHeadEscapePath(
     // 3. Reached outer convex 90° edge — check for Golden 2-Face Edge Wrap Rail!
     const rKey = edgeRailKey(curCell.voxel, curCell.normal, curDir);
     if (railSet.has(rKey)) {
+      touchedRailKeys.push(rKey);
       const wrappedCell: SurfaceCell = { voxel: curCell.voxel, normal: curDir };
       const wk = cellKey(wrappedCell);
       let wrappedDir = negV(curCell.normal);
 
       const occ = occupiedBy.get(wk);
       if (occ && !(hasReflected && selfArrowId && occ === selfArrowId)) {
-        return {
-          clear: false,
-          blockerId: occ,
-          hitWall: false,
-          distanceSteps: step - 0.1,
-          pathCells,
-          exitCell: curCell,
-          exitDir: curDir,
-          rayKeys,
-          turnsCount,
-          crossedSpinnerIds,
-        };
+        return makeBlockedResult(occ, false, step - 0.1);
       }
 
       const obs = obstacleMap.get(wk);
       if (obs) {
         if (obs.type === 'stop') {
+          touchedObstacleIds.push(obs.id);
           if (!disabledObstacleIds?.has(obs.id)) {
-            return {
-              clear: false,
-              blockerId: null,
-              hitObstacleId: obs.id,
-              hitWall: true,
-              distanceSteps: step - 0.15,
-              pathCells,
-              exitCell: curCell,
-              exitDir: curDir,
-              rayKeys,
-              turnsCount,
-              crossedStop: true,
-              crossedSpinnerIds,
-            };
+            return makeBlockedResult(null, true, step - 0.15, obs.id, true);
           }
           crossedStop = true;
         }
+        if (obs.type === 'portal' && obs.portalPairId && !usedPortalPairs.has(obs.portalPairId)) {
+          const partner = findPortalPartner(obs);
+          if (partner && partner.dir) {
+            usedPortalPairs.add(obs.portalPairId);
+            touchedObstacleIds.push(obs.id, partner.id);
+            crossedPortalIds.push(obs.id, partner.id);
+            pathCells.push(wrappedCell);
+            rayKeys.add(wk);
+            portalJumpIndices.push(pathCells.length - 1);
+            pathCells.push(partner.cell);
+            rayKeys.add(cellKey(partner.cell));
+            curCell = partner.cell;
+            curDir = partner.dir;
+            turnsCount += 2;
+            continue;
+          }
+        }
         if ((obs.type === 'redirect' || obs.type === 'spinner') && obs.dir) {
+          touchedObstacleIds.push(obs.id);
           const activeDir =
             obs.type === 'spinner' ? (obstacleDirOverrides?.get(obs.id) ?? obs.dir) : obs.dir;
           if (obs.type === 'spinner') crossedSpinnerIds.push(obs.id);
           if (dotV(activeDir, negV(wrappedDir)) === 1 && !selfArrowId) {
-            return {
-              clear: false,
-              blockerId: null,
-              hitWall: true,
-              distanceSteps: step - 0.15,
-              pathCells,
-              exitCell: curCell,
-              exitDir: curDir,
-              rayKeys,
-              turnsCount,
-              crossedSpinnerIds,
-            };
+            return makeBlockedResult(null, true, step - 0.15);
           }
           if (dotV(activeDir, negV(wrappedDir)) === 1) hasReflected = true;
           wrappedDir = activeDir;
         }
         if (obs.type === 'reflect') {
+          touchedObstacleIds.push(obs.id);
           hasReflected = true;
           wrappedDir = negV(wrappedDir);
         }
@@ -420,18 +426,7 @@ export function traceHeadEscapePath(
     for (let air = 1; air <= maxSpan; air++) {
       const airPos = addV(addV(curCell.voxel, curCell.normal), scaleV(curDir, air));
       if (voxelSet.has(voxelKey(airPos))) {
-        return {
-          clear: false,
-          blockerId: null,
-          hitWall: true,
-          distanceSteps: step + air - 1,
-          pathCells,
-          exitCell: curCell,
-          exitDir: curDir,
-          rayKeys,
-          turnsCount,
-          crossedSpinnerIds,
-        };
+        return makeBlockedResult(null, true, step + air - 1);
       }
     }
 
@@ -448,21 +443,14 @@ export function traceHeadEscapePath(
       turnsCount,
       crossedStop,
       crossedSpinnerIds,
+      crossedPortalIds,
+      portalJumpIndices,
+      touchedObstacleIds,
+      touchedRailKeys,
     };
   }
 
-  return {
-    clear: false,
-    blockerId: null,
-    hitWall: true,
-    distanceSteps: 1,
-    pathCells,
-    exitCell: curCell,
-    exitDir: curDir,
-    rayKeys,
-    turnsCount,
-    crossedSpinnerIds,
-  };
+  return makeBlockedResult(null, true, 1);
 }
 
 export function buildObstacleMap(obstacles: SurfaceObstacle[] = []): Map<string, SurfaceObstacle> {
@@ -1139,9 +1127,19 @@ function buildPolycubeSpec(level: number): PolycubeSpec {
 export function generatePuzzleLevel(level: number, customSeed?: number): PuzzleLevel {
   const safeLevel = Math.max(1, Math.floor(level));
   const seed = customSeed ?? (((safeLevel * 2654435761) % 2147483647) || 1337);
-  const rng = createSeededRng(seed);
-
   const spec = buildPolycubeSpec(safeLevel);
+  const portalPairs = safeLevel >= 9 ? 2 : safeLevel >= 4 ? 1 : 0;
+  return buildPuzzleFromSpec(spec, safeLevel, seed, portalPairs);
+}
+
+/** Shared constructive solver-verified builder used by both Campaign levels and Custom Cube Editor levels */
+function buildPuzzleFromSpec(
+  spec: PolycubeSpec,
+  safeLevel: number,
+  seed: number,
+  targetPortalPairs: number
+): PuzzleLevel {
+  const rng = createSeededRng(seed);
 
   // Center voxels around (0, 0, 0)
   let minX = Infinity, maxX = -Infinity;
@@ -1392,6 +1390,78 @@ export function generatePuzzleLevel(level: number, customSeed?: number): PuzzleL
     markObsSpacing(c);
   }
 
+  // 2d. Place Bidirectional Portal Pairs (Cổng dịch chuyển 2 chiều on 2 DIFFERENT faces!)
+  let placedPortalPairs = 0;
+  for (let pairIdx = 0; pairIdx < targetPortalPairs; pairIdx++) {
+    let cellA: SurfaceCell | null = null;
+    let dirA: Vec3Int | null = null;
+    let cellB: SurfaceCell | null = null;
+    let dirB: Vec3Int | null = null;
+
+    for (const cA of interiorCells) {
+      const ckA = cellKey(cA);
+      if (usedObstacleNeighbors.has(ckA) || occupied.has(ckA)) continue;
+      const dirsA = shuffle(getTangentDirs(cA.normal)).filter(
+        (d) =>
+          traceHeadEscapePath(cA, d, voxelSet, occupiedBy, obstacleMap, railSet, maxSpan, allStopIds, faceRailMap).clear
+      );
+      if (dirsA.length === 0) continue;
+
+      // Find partner Portal B on a DIFFERENT face (preferably opposite face!)
+      const cBCandidates = interiorCells.filter((cB) => {
+        const ckB = cellKey(cB);
+        if (ckB === ckA || usedObstacleNeighbors.has(ckB) || occupied.has(ckB)) return false;
+        return dotV(cB.normal, cA.normal) !== 1; // strictly different face!
+      });
+      // Prefer opposite face first
+      cBCandidates.sort((a, b) => dotV(a.normal, cA.normal) - dotV(b.normal, cA.normal));
+
+      for (const cB of cBCandidates) {
+        const dirsB = shuffle(getTangentDirs(cB.normal)).filter(
+          (d) =>
+            traceHeadEscapePath(cB, d, voxelSet, occupiedBy, obstacleMap, railSet, maxSpan, allStopIds, faceRailMap).clear
+        );
+        if (dirsB.length === 0) continue;
+        cellA = cA;
+        dirA = dirsA[0];
+        cellB = cB;
+        dirB = dirsB[0];
+        break;
+      }
+      if (cellA && cellB) break;
+    }
+
+    if (cellA && dirA && cellB && dirB) {
+      const pairId = `portal_pair_${placedPortalPairs}`;
+      const obsA: SurfaceObstacle = {
+        id: `obs_${obstacles.length}`,
+        type: 'portal',
+        cell: cellA,
+        dir: dirA,
+        portalPairId: pairId,
+        portalColorIdx: placedPortalPairs % 2,
+      };
+      obstacles.push(obsA);
+      obstacleMap.set(cellKey(cellA), obsA);
+      markBlockedFromArrows(cellA);
+      markObsSpacing(cellA);
+
+      const obsB: SurfaceObstacle = {
+        id: `obs_${obstacles.length}`,
+        type: 'portal',
+        cell: cellB,
+        dir: dirB,
+        portalPairId: pairId,
+        portalColorIdx: placedPortalPairs % 2,
+      };
+      obstacles.push(obsB);
+      obstacleMap.set(cellKey(cellB), obsB);
+      markBlockedFromArrows(cellB);
+      markObsSpacing(cellB);
+      placedPortalPairs++;
+    }
+  }
+
   // Helper to verify ALL heads of a 3-head fork arrow are 100% clear of existing arrows & own body
   const areAllHeadsSolvable = (
     candidateCells: SurfaceCell[],
@@ -1424,6 +1494,105 @@ export function generatePuzzleLevel(level: number, customSeed?: number): PuzzleL
   const arrows: SurfaceArrowData[] = [];
   let arrowCounter = 0;
   const MAX_ARROWS = 420;
+
+  // 3a. GUARANTEED ACTIVE-INTEGRATION SEEDING:
+  // Actively place 1–2 arrows pointing DIRECTLY INTO every Stop, Redirect, Spinner, Reflect, Portal & 1-Face Golden Rail!
+  // This guarantees every single obstacle on the cube genuinely impacts gameplay instead of sitting idle as decoration!
+  const seedArrowTowardTarget = (
+    targetCell: SurfaceCell,
+    mustTouchId: string,
+    isFaceRail = false
+  ): boolean => {
+    const incomingDirs = shuffle(getTangentDirs(targetCell.normal));
+    for (const inDir of incomingDirs) {
+      // Walk 1..3 flat cells upstream opposite to inDir to find a clean headCell aimed straight into targetCell
+      let probeCell = targetCell;
+      for (let dist = 1; dist <= 3; dist++) {
+        const backStep = stepOnSurface(probeCell, negV(inDir), voxelSet);
+        if (backStep.foldType !== 'flat') break;
+        probeCell = backStep.next;
+        const pk = cellKey(probeCell);
+        if (occupied.has(pk)) break;
+
+        const tr = traceHeadEscapePath(
+          probeCell,
+          inDir,
+          voxelSet,
+          occupiedBy,
+          obstacleMap,
+          railSet,
+          maxSpan,
+          allStopIds,
+          faceRailMap,
+          undefined,
+          '__seed__'
+        );
+        if (!tr.clear) continue;
+        const touchesTarget = isFaceRail
+          ? tr.touchedRailKeys.includes(mustTouchId)
+          : tr.touchedObstacleIds.includes(mustTouchId);
+        if (!touchesTarget) continue;
+
+        // Grow a sleek 2..5 cell body behind probeCell without stepping into its own escape ray
+        const targetLen = 2 + Math.floor(rng() * 4);
+        const walk: SurfaceCell[] = [probeCell];
+        const inWalk = new Set<string>([pk]);
+        let cur = probeCell;
+        let prevStepDir: Vec3Int | null = null;
+
+        for (let s = 1; s < targetLen; s++) {
+          const cands: { next: SurfaceCell; stepDir: Vec3Int; w: number }[] = [];
+          for (const d of getTangentDirs(cur.normal)) {
+            if (s === 1 && dotV(d, inDir) === 1) continue;
+            const st = stepOnSurface(cur, d, voxelSet);
+            const nk = cellKey(st.next);
+            if (occupied.has(nk) || inWalk.has(nk) || tr.rayKeys.has(nk)) continue;
+            const w = s === 1 && dotV(d, negV(inDir)) === 1 ? 4.2 : prevStepDir && dotV(d, prevStepDir) !== 1 ? 2.6 : 1.1;
+            cands.push({ next: st.next, stepDir: st.exitDir, w });
+          }
+          if (cands.length === 0) break;
+          const sumW = cands.reduce((acc, c) => acc + c.w, 0);
+          let r = rng() * sumW;
+          let picked = cands[0];
+          for (const c of cands) {
+            r -= c.w;
+            if (r <= 0) {
+              picked = c;
+              break;
+            }
+          }
+          walk.push(picked.next);
+          inWalk.add(cellKey(picked.next));
+          cur = picked.next;
+          prevStepDir = picked.stepDir;
+        }
+
+        if (walk.length < 2) continue;
+        const orderedCells = walk.reverse();
+        const arrowId = `a_${arrowCounter++}`;
+        for (const c of orderedCells) markArrowCell(c, arrowId);
+        arrows.push({
+          id: arrowId,
+          kind: 'single',
+          cells: orderedCells,
+          headDir: inDir,
+          heads: [{ cell: probeCell, dir: inDir }],
+        });
+        return true;
+      }
+    }
+    return false;
+  };
+
+  for (const obs of shuffle(obstacles)) {
+    seedArrowTowardTarget(obs.cell, obs.id, false);
+  }
+  for (const fr of edgeRails) {
+    if (fr.mode === 'face') {
+      seedArrowTowardTarget({ voxel: fr.voxel, normal: fr.normalA }, fr.id, true);
+    }
+  }
+
   const maxAttempts = Math.min(allCells.length * 2, 540);
 
   for (let attempt = 0; attempt < maxAttempts && arrows.length < MAX_ARROWS; attempt++) {
@@ -1779,6 +1948,57 @@ export function generatePuzzleLevel(level: number, customSeed?: number): PuzzleL
     }
   }
 
+  // Phase 4: Strict Active-Usage Pruning Pass — ZERO dead decorative Stops/Redirects/Spinners/Reflects/Portals/Rails!
+  // Trace every arrow's ultimate trajectory (once upstream arrows clear) and prune any obstacle or rail NEVER touched!
+  const emptyOcc = new Map<string, string>();
+  const usedObstacleIds = new Set<string>();
+  const usedPortalPairIds = new Set<string>();
+  const usedRailKeys = new Set<string>();
+
+  for (const arrow of arrows) {
+    const heads = arrow.heads && arrow.heads.length > 0 ? arrow.heads : [{ cell: arrow.cells[arrow.cells.length - 1], dir: arrow.headDir }];
+    for (const h of heads) {
+      const tr = traceHeadEscapePath(
+        h.cell,
+        h.dir,
+        voxelSet,
+        emptyOcc,
+        obstacleMap,
+        railSet,
+        maxSpan,
+        allStopIds,
+        faceRailMap,
+        undefined,
+        arrow.id
+      );
+      for (const oid of tr.touchedObstacleIds) {
+        usedObstacleIds.add(oid);
+      }
+      for (const rk of tr.touchedRailKeys) {
+        usedRailKeys.add(rk);
+      }
+    }
+  }
+  for (const o of obstacles) {
+    if (o.type === 'portal' && o.portalPairId && usedObstacleIds.has(o.id)) {
+      usedPortalPairIds.add(o.portalPairId);
+    }
+  }
+
+  const activeObstacles = obstacles.filter((o) => {
+    if (o.type === 'portal') {
+      return Boolean(o.portalPairId && usedPortalPairIds.has(o.portalPairId));
+    }
+    return usedObstacleIds.has(o.id);
+  });
+
+  const activeEdgeRails = edgeRails.filter((r) => {
+    if (r.mode === 'face') {
+      return usedRailKeys.has(r.id);
+    }
+    return usedRailKeys.has(edgeRailKey(r.voxel, r.normalA, r.normalB));
+  });
+
   const secondsPerArrow = Math.max(1.6, 4.0 - safeLevel * 0.05);
   const timeLimitSec = Math.max(30, Math.round(arrows.length * secondsPerArrow + 18));
 
@@ -1791,9 +2011,196 @@ export function generatePuzzleLevel(level: number, customSeed?: number): PuzzleL
     timeLimitSec,
     voxels,
     arrows,
-    obstacles,
-    edgeRails,
+    obstacles: activeObstacles,
+    edgeRails: activeEdgeRails,
   };
+}
+
+/** Builds a custom polycube spec from user Cube Editor configuration */
+export function generateCustomPuzzle(config: CustomLevelConfig): PuzzleLevel {
+  const voxels: Vec3Int[] = [];
+  const added = new Set<string>();
+  const addBox = (x0: number, y0: number, z0: number, sx: number, sy: number, sz: number) => {
+    for (let x = x0; x < x0 + sx; x++) {
+      for (let y = y0; y < y0 + sy; y++) {
+        for (let z = z0; z < z0 + sz; z++) {
+          const v = { x, y, z };
+          const k = voxelKey(v);
+          if (!added.has(k)) {
+            added.add(k);
+            voxels.push(v);
+          }
+        }
+      }
+    }
+  };
+  const removeBox = (x0: number, y0: number, z0: number, sx: number, sy: number, sz: number) => {
+    const rm = new Set<string>();
+    for (let x = x0; x < x0 + sx; x++)
+      for (let y = y0; y < y0 + sy; y++)
+        for (let z = z0; z < z0 + sz; z++) rm.add(`${x},${y},${z}`);
+    for (let i = voxels.length - 1; i >= 0; i--) {
+      if (rm.has(voxelKey(voxels[i]))) {
+        added.delete(voxelKey(voxels[i]));
+        voxels.splice(i, 1);
+      }
+    }
+  };
+
+  let gridSummary = '4×4×4';
+  let difficulty: DifficultyTier = 'Normal';
+  switch (config.shape) {
+    case 'cube3':
+      addBox(0, 0, 0, 3, 3, 3);
+      gridSummary = '3×3×3';
+      difficulty = 'Easy';
+      break;
+    case 'cube4':
+      addBox(0, 0, 0, 4, 4, 4);
+      gridSummary = '4×4×4';
+      difficulty = 'Normal';
+      break;
+    case 'cube5':
+      addBox(0, 0, 0, 5, 5, 5);
+      gridSummary = '5×5×5';
+      difficulty = 'Hard';
+      break;
+    case 'cube6':
+      addBox(0, 0, 0, 6, 6, 6);
+      gridSummary = '6×6×6';
+      difficulty = 'Master';
+      break;
+    case 'lshape':
+      addBox(0, 0, 0, 5, 2, 3);
+      addBox(0, 2, 0, 2, 3, 3);
+      gridSummary = 'L-5×5×3';
+      difficulty = 'Normal';
+      break;
+    case 'tarch':
+      addBox(0, 3, 0, 6, 2, 4);
+      addBox(2, 0, 0, 2, 3, 4);
+      gridSummary = 'T-6×5×4';
+      difficulty = 'Hard';
+      break;
+    case 'frame':
+      addBox(0, 0, 0, 6, 6, 3);
+      removeBox(2, 2, 0, 2, 2, 3);
+      gridSummary = 'Frame 6×6';
+      difficulty = 'Hard';
+      break;
+    case 'cross':
+    default:
+      addBox(0, 2, 0, 7, 3, 4);
+      addBox(2, 0, 0, 3, 7, 4);
+      gridSummary = 'Cross 7×7';
+      difficulty = 'Master';
+      break;
+  }
+
+  const dualChance =
+    config.multiHeadDensity === 'high' ? 0.28 : config.multiHeadDensity === 'medium' ? 0.16 : 0.05;
+  const tripleChance =
+    config.multiHeadDensity === 'high' ? 0.14 : config.multiHeadDensity === 'medium' ? 0.07 : 0;
+
+  // Use effective level >= 6 when redirects/portals are requested so Spinners & Reflectors unlock too!
+  const syntheticLevel = Math.max(
+    6,
+    config.stopCount + config.redirectCount + config.portalPairs * 2 + 2
+  );
+
+  const spec: PolycubeSpec = {
+    voxels,
+    shapeName: config.name.trim() || 'Custom Cube',
+    difficulty,
+    gridSummary,
+    minLen: 2,
+    maxLen: 6,
+    redirectCount: Math.max(0, Math.min(8, config.redirectCount)),
+    stopCount: Math.max(0, Math.min(6, config.stopCount)),
+    railCount: Math.max(0, Math.min(8, config.railCount)),
+    dualChance,
+    tripleChance,
+  };
+
+  const puzzle = buildPuzzleFromSpec(
+    spec,
+    syntheticLevel,
+    Math.max(1, Math.floor(config.seed)),
+    Math.max(0, Math.min(2, config.portalPairs))
+  );
+
+  return {
+    ...puzzle,
+    level: 0,
+    shapeName: config.name.trim() || 'Custom Cube',
+  };
+}
+
+const VALID_CUSTOM_SHAPES: CustomShapeId[] = [
+  'cube3',
+  'cube4',
+  'cube5',
+  'cube6',
+  'lshape',
+  'tarch',
+  'frame',
+  'cross',
+];
+
+/** Compact URL-safe share code encoder for Cube Editor levels */
+export function encodeCustomLevelConfig(config: CustomLevelConfig): string {
+  const payload = {
+    n: config.name.slice(0, 28),
+    s: config.shape,
+    k: config.seed,
+    st: config.stopCount,
+    rd: config.redirectCount,
+    pt: config.portalPairs,
+    rl: config.railCount,
+    mh: config.multiHeadDensity === 'high' ? 2 : config.multiHeadDensity === 'medium' ? 1 : 0,
+  };
+  const json = JSON.stringify(payload);
+  const bytes = new TextEncoder().encode(json);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** Decodes a Cube Editor share code back into a validated CustomLevelConfig */
+export function decodeCustomLevelConfig(code: string): CustomLevelConfig | null {
+  try {
+    const trimmed = code.trim();
+    if (!trimmed) return null;
+    // Allow pasting full URL with ?custom=CODE
+    let rawCode = trimmed;
+    if (trimmed.includes('custom=')) {
+      const m = trimmed.match(/custom=([A-Za-z0-9_-]+)/);
+      if (m && m[1]) rawCode = m[1];
+    }
+    const b64 = rawCode.replace(/-/g, '+').replace(/_/g, '/');
+    const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+    const bin = atob(b64 + pad);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
+    const shape = VALID_CUSTOM_SHAPES.includes(parsed.s as CustomShapeId)
+      ? (parsed.s as CustomShapeId)
+      : 'cube4';
+    const mhNum = Number(parsed.mh ?? 1);
+    return {
+      id: `custom_${Date.now()}`,
+      name: typeof parsed.n === 'string' && parsed.n.trim() ? parsed.n.trim().slice(0, 28) : 'Custom Cube',
+      shape,
+      seed: Math.max(1, Math.floor(Number(parsed.k) || 1337)),
+      stopCount: Math.max(0, Math.min(6, Math.floor(Number(parsed.st) || 0))),
+      redirectCount: Math.max(0, Math.min(8, Math.floor(Number(parsed.rd) || 0))),
+      portalPairs: Math.max(0, Math.min(2, Math.floor(Number(parsed.pt) || 0))),
+      railCount: Math.max(0, Math.min(8, Math.floor(Number(parsed.rl) || 0))),
+      multiHeadDensity: mhNum === 2 ? 'high' : mhNum === 0 ? 'low' : 'medium',
+    };
+  } catch {
+    return null;
+  }
 }
 
 /** Deterministic global Daily 3D Cube seeded from YYYY-MM-DD so every player faces the same daily challenge */

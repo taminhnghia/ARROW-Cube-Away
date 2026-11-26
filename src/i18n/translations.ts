@@ -238,6 +238,35 @@ export interface Translations {
   world2: string;
   world3: string;
   world4: string;
+  modeZen: string;
+  zenBadge: string;
+  zenActiveTip: string;
+  mechPortal: string;
+  tutPortalDesc: string;
+  magnetChainBanner: string;
+  cubeEditor: string;
+  editorTitle: string;
+  editorSubtitle: string;
+  editorNameLabel: string;
+  editorShapeLabel: string;
+  editorReroll: string;
+  editorPlayNow: string;
+  editorSave: string;
+  editorSaved: string;
+  editorCopyLink: string;
+  editorLinkCopied: string;
+  editorImportPlaceholder: string;
+  editorImportBtn: string;
+  editorImportError: string;
+  editorSavedList: string;
+  editorNoSaved: string;
+  editorPortalPairs: string;
+  editorMultiHead: string;
+  densityLow: string;
+  densityMed: string;
+  densityHigh: string;
+  customLoadedToast: string;
+  customCubeLabel: string;
 }
 
 export const TRANSLATIONS: Record<Language, Translations> = {
@@ -479,6 +508,35 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     world2: 'Vùng 2 · Cầu trời (11–20)',
     world3: 'Vùng 3 · Thành cổ (21–35)',
     world4: 'Vùng 4 · Vô cực (36+)',
+    modeZen: 'Zen Chill',
+    zenBadge: '∞ Zen',
+    zenActiveTip: 'Chế độ Zen Chill: Không mất máu · Không giới hạn giờ · Nhạc Lo-Fi thư giãn',
+    mechPortal: 'Cổng dịch chuyển ◎',
+    tutPortalDesc: 'Cổng dịch chuyển theo cặp 2 mặt: Mũi tên đi vào Cổng A sẽ lập tức xuyên không trồi ra ở Cổng B cùng màu!',
+    magnetChainBanner: 'NAM CHÂM CHUỖI ×5 · HÚT TỰ ĐỘNG!',
+    cubeEditor: 'Tạo khối 3D',
+    editorTitle: 'Xưởng Tạo Khối Rubik 3D',
+    editorSubtitle: 'Tự thiết kế khối giải đố có cổng dịch chuyển, nút STOP & chia sẻ link cho bạn bè',
+    editorNameLabel: 'Tên khối tự tạo',
+    editorShapeLabel: 'Chọn hình khối 3D',
+    editorReroll: 'Đổi ngẫu nhiên',
+    editorPlayNow: 'Chơi khối này ngay',
+    editorSave: 'Lưu lại',
+    editorSaved: 'Đã lưu!',
+    editorCopyLink: 'Chép link chia sẻ',
+    editorLinkCopied: 'Đã chép link!',
+    editorImportPlaceholder: 'Dán link ?custom=... hoặc mã khối bạn bè gửi...',
+    editorImportBtn: 'Nhập khối',
+    editorImportError: 'Mã hoặc link khối không hợp lệ.',
+    editorSavedList: 'Khối đã lưu của bạn',
+    editorNoSaved: 'Chưa có khối nào được lưu — hãy bấm Lưu lại để giữ thiết kế yêu thích!',
+    editorPortalPairs: 'Cặp cổng dịch chuyển',
+    editorMultiHead: 'Mật độ mũi tên 2–3 đầu',
+    densityLow: 'Ít',
+    densityMed: 'Vừa',
+    densityHigh: 'Nhiều',
+    customLoadedToast: 'Đã tải khối Rubik tự tạo thành công!',
+    customCubeLabel: 'Khối tự tạo',
   },
   en: {
     appName: 'Arrow Puzzle 3D',
@@ -718,6 +776,35 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     world2: 'World 2 · Sky Bridges (11–20)',
     world3: 'World 3 · Citadel (21–35)',
     world4: 'World 4 · Infinity (36+)',
+    modeZen: 'Zen Chill',
+    zenBadge: '∞ Zen',
+    zenActiveTip: 'Zen Chill Mode: Infinite hearts · No timer · Relaxing Lo-Fi beats',
+    mechPortal: 'Wormhole Portals ◎',
+    tutPortalDesc: 'Paired cross-face portals: Sliding into Portal A instantly teleports the arrow out of matching Portal B!',
+    magnetChainBanner: '5× CHAIN MAGNET · AUTO-PULL!',
+    cubeEditor: 'Cube Studio',
+    editorTitle: '3D Rubik Cube Studio',
+    editorSubtitle: 'Design custom solvable cubes with portals, stops & share direct play links',
+    editorNameLabel: 'Custom Cube Name',
+    editorShapeLabel: 'Choose 3D Shape',
+    editorReroll: 'Re-roll Seed',
+    editorPlayNow: 'Play Cube Now',
+    editorSave: 'Save',
+    editorSaved: 'Saved!',
+    editorCopyLink: 'Copy Share Link',
+    editorLinkCopied: 'Link Copied!',
+    editorImportPlaceholder: 'Paste a friend ?custom=... link or code...',
+    editorImportBtn: 'Import',
+    editorImportError: 'Invalid custom cube link or code.',
+    editorSavedList: 'Your Saved Cubes',
+    editorNoSaved: 'No saved cubes yet — tap Save to keep your favorite layouts!',
+    editorPortalPairs: 'Portal Pairs',
+    editorMultiHead: 'Multi-Head Density',
+    densityLow: 'Low',
+    densityMed: 'Med',
+    densityHigh: 'High',
+    customLoadedToast: 'Custom 3D Cube loaded — enjoy!',
+    customCubeLabel: 'Custom Cube',
   },
   ja: {
     appName: 'Arrow Puzzle 3D',
@@ -957,6 +1044,35 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     world2: 'ワールド2 (11–20)',
     world3: 'ワールド3 (21–35)',
     world4: 'ワールド4 (36+)',
+    modeZen: 'Zenチル',
+    zenBadge: '∞ Zen',
+    zenActiveTip: 'Zenチルモード：ライフ無限・時間無制限・Lo-FiリラックスBGM',
+    mechPortal: 'ワープポータル ◎',
+    tutPortalDesc: '2つの面をつなぐペアポータル：ポータルAに入ると同じ色のポータルBから飛び出します！',
+    magnetChainBanner: '5連続マグネット発動 · 自動発射！',
+    cubeEditor: 'キューブ作成',
+    editorTitle: '3Dキューブスタジオ',
+    editorSubtitle: 'ポータルやストップ付きのオリジナル3Dパズルを作って共有しよう',
+    editorNameLabel: 'キューブ名',
+    editorShapeLabel: '3D形状を選択',
+    editorReroll: 'シード変更',
+    editorPlayNow: '今すぐプレイ',
+    editorSave: '保存',
+    editorSaved: '保存完了!',
+    editorCopyLink: '共有リンクをコピー',
+    editorLinkCopied: 'コピー完了!',
+    editorImportPlaceholder: 'フレンドの ?custom=... リンクまたはコードを貼り付け...',
+    editorImportBtn: '読込',
+    editorImportError: '無効なカスタムコードです。',
+    editorSavedList: '保存済みキューブ',
+    editorNoSaved: '保存されたキューブはありません。',
+    editorPortalPairs: 'ポータル対',
+    editorMultiHead: '複数ヘッド密度',
+    densityLow: '少',
+    densityMed: '中',
+    densityHigh: '多',
+    customLoadedToast: 'カスタム3Dキューブを読み込みました！',
+    customCubeLabel: 'カスタム',
   },
   ko: {
     appName: 'Arrow Puzzle 3D',
@@ -1196,5 +1312,34 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     world2: '월드 2 (11–20)',
     world3: '월드 3 (21–35)',
     world4: '월드 4 (36+)',
+    modeZen: 'Zen 칠',
+    zenBadge: '∞ Zen',
+    zenActiveTip: 'Zen 칠 모드: 하트 무제한 · 시간 제한 없음 · Lo-Fi 휴식 음악',
+    mechPortal: '워프 포털 ◎',
+    tutPortalDesc: '서로 다른 두 면을 연결하는 쌍 포털: 포털 A로 들어가면 같은 색 포털 B로 순간이동합니다!',
+    magnetChainBanner: '5콤보 슈퍼 마그넷 · 자동 발사!',
+    cubeEditor: '큐브 제작',
+    editorTitle: '3D 큐브 스튜디오',
+    editorSubtitle: '포털·스톱이 포함된 나만의 3D 큐브를 만들고 링크로 공유하세요',
+    editorNameLabel: '커스텀 큐브 이름',
+    editorShapeLabel: '3D 모양 선택',
+    editorReroll: '시드 변경',
+    editorPlayNow: '바로 플레이',
+    editorSave: '저장',
+    editorSaved: '저장됨!',
+    editorCopyLink: '공유 링크 복사',
+    editorLinkCopied: '링크 복사됨!',
+    editorImportPlaceholder: '친구의 ?custom=... 링크 또는 코드 붙여넣기...',
+    editorImportBtn: '불러오기',
+    editorImportError: '올바르지 않은 커스텀 코드입니다.',
+    editorSavedList: '저장된 내 큐브',
+    editorNoSaved: '저장된 큐브가 없습니다.',
+    editorPortalPairs: '포털 쌍',
+    editorMultiHead: '다중 화살표 밀도',
+    densityLow: '적음',
+    densityMed: '보통',
+    densityHigh: '많음',
+    customLoadedToast: '커스텀 3D 큐브가 로드되었습니다!',
+    customCubeLabel: '커스텀',
   },
 };

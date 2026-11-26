@@ -9,7 +9,9 @@ import { ArrowSceneEngine, BoardUndoSnapshot } from './game/ArrowSceneEngine';
 import {
   ARENA_TIERS,
   ArenaTierSpec,
+  decodeCustomLevelConfig,
   findBestHintArrow,
+  generateCustomPuzzle,
   generateDailyPuzzle,
   generatePuzzleLevel,
   getArenaTierByLevel,
@@ -20,6 +22,7 @@ import { TRANSLATIONS } from './i18n/translations';
 import {
   BlockInteractionResult,
   CubeSkinId,
+  CustomLevelConfig,
   GameMode,
   Language,
   MechanicTutorialId,
@@ -65,8 +68,9 @@ import { MissionsModal } from './components/MissionsModal';
 import { SettingsModal } from './components/SettingsModal';
 import { LevelSelectModal } from './components/LevelSelectModal';
 import { MechanicTutorialToast } from './components/MechanicTutorialToast';
+import { CubeEditorModal } from './components/CubeEditorModal';
 
-type ActiveModal = null | 'levels' | 'shop' | 'leaderboard' | 'pvp' | 'missions' | 'settings';
+type ActiveModal = null | 'levels' | 'editor' | 'shop' | 'leaderboard' | 'pvp' | 'missions' | 'settings';
 
 interface UndoEntry {
   board: BoardUndoSnapshot;
@@ -118,6 +122,7 @@ export default function App() {
     isFever?: boolean;
     key: number;
   } | null>(null);
+  const [magnetBanner, setMagnetBanner] = useState<{ key: number } | null>(null);
   const [regenCountdownText, setRegenCountdownText] = useState<string | null>(null);
   const [canUndo, setCanUndo] = useState(false);
 
@@ -131,6 +136,7 @@ export default function App() {
   // Refs for stable Three.js lifecycle & fresh callbacks without re-mounting WebGL
   const canvasMountRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<ArrowSceneEngine | null>(null);
+  const activeCustomConfigRef = useRef<CustomLevelConfig | null>(null);
   const undoStackRef = useRef<UndoEntry[]>([]);
   const stageMistakesRef = useRef(0);
   const playerRef = useRef(player);
@@ -238,7 +244,9 @@ export default function App() {
       const next: PlayerState = {
         ...p,
         activePuzzle:
-          (activeMode === 'endless' || activeMode === 'timed') && remainingIds.length > 0
+          (activeMode === 'endless' || activeMode === 'timed') &&
+          puzzleRef.current.level > 0 &&
+          remainingIds.length > 0
             ? {
                 level: puzzleRef.current.level,
                 mode: activeMode,
@@ -532,7 +540,7 @@ export default function App() {
 
       if (result.cleared) {
         // Save pre-move board snapshot onto Undo stack (Wand saves its own full-cascade snapshot beforehand)
-        if (!result.usedWand && modeRef.current !== 'pvp') {
+        if (!result.usedWand && !result.usedMagnet && modeRef.current !== 'pvp') {
           const preSnap = engineRef.current?.getLastPreMoveSnapshot();
           if (preSnap) {
             undoStackRef.current.push({
@@ -550,7 +558,9 @@ export default function App() {
         if (result.usedBomb) {
           soundEngine.playExplosion();
           setBombArmed(false);
-        } else {
+        } else if (result.usedPortal) {
+          soundEngine.playPortalWarp();
+        } else if (!result.usedMagnet) {
           soundEngine.playLaunch(comboRef.current);
         }
 
@@ -589,6 +599,29 @@ export default function App() {
         const remainingCount = remainingIds.length;
         setBlocksRemaining(remainingCount);
 
+        // Chain-Reaction Super-Magnet: every 5x consecutive combo automatically pulls 1 free arrow!
+        if (
+          !result.usedMagnet &&
+          !result.usedWand &&
+          modeRef.current !== 'pvp' &&
+          remainingCount > 0 &&
+          nextCombo > 0 &&
+          nextCombo % 5 === 0
+        ) {
+          window.setTimeout(() => {
+            if (overlayRef.current) return;
+            const pulled = engineRef.current?.triggerMagnetChain();
+            if (pulled) {
+              soundEngine.playMagnetChain();
+              const mKey = Date.now();
+              setMagnetBanner({ key: mKey });
+              window.setTimeout(() => {
+                setMagnetBanner((prev) => (prev && prev.key === mKey ? null : prev));
+              }, 1300);
+            }
+          }, 170);
+        }
+
         const totalBlocks = puzzleRef.current.arrows.length;
         const clearedSoFar = totalBlocks - remainingCount;
 
@@ -610,7 +643,9 @@ export default function App() {
             return m;
           });
 
-          const canPersistMode = modeRef.current === 'endless' || modeRef.current === 'timed';
+          const canPersistMode =
+            (modeRef.current === 'endless' || modeRef.current === 'timed') &&
+            puzzleRef.current.level > 0;
           const nextState: PlayerState = {
             ...prev,
             bombs: result.usedBomb ? Math.max(0, prev.bombs - 1) : prev.bombs,
@@ -706,6 +741,32 @@ export default function App() {
               return dailyCompletedState;
             }
 
+            // Custom Studio Cube completion (level === 0)
+            if (puzzleRef.current.level === 0) {
+              const baseCustomCoins = 120;
+              const perfectBonus = starsEarned === 3 ? 60 : 0;
+              const rewardCoins = baseCustomCoins + perfectBonus;
+              const customCompletedState: PlayerState = {
+                ...nextState,
+                coins: nextState.coins + rewardCoins,
+                totalScore: nextState.totalScore + nextScore,
+                dailyMissions: nextState.dailyMissions.map((m) =>
+                  m.type === 'complete_levels' ? { ...m, progress: m.progress + 1 } : m
+                ),
+              };
+              setOverlay({
+                type: 'level_complete',
+                level: 0,
+                score: nextScore,
+                rewardCoins,
+                stars: starsEarned,
+                perfectBonus,
+                winStreak: prev.winStreak,
+              });
+              scheduleCloudSync(customCompletedState);
+              return customCompletedState;
+            }
+
             const isTimed = modeRef.current === 'timed';
             const baseCoins = 45 + puzzleRef.current.level * 14 + (isTimed ? 45 : 0);
             const nextWinStreak = prev.winStreak + 1;
@@ -780,12 +841,12 @@ export default function App() {
         soundEngine.playBlocked();
         showToast(tRef.current.lockedBlockedTip);
       } else {
-        // Blocked collision -> recoil sound, break combo, deduct 1 heart (except in PvP race where it slows you down!)
+        // Blocked collision -> recoil sound, break combo, deduct 1 heart (except in PvP race or Zen Chill mode!)
         soundEngine.playBlocked();
         setCombo(0);
         stageMistakesRef.current += 1;
 
-        if (modeRef.current !== 'pvp') {
+        if (modeRef.current !== 'pvp' && modeRef.current !== 'zen') {
           setPlayer((prev) => {
             const newHearts = Math.max(0, prev.hearts - 1);
             const nextState: PlayerState = {
@@ -832,12 +893,25 @@ export default function App() {
     );
     engineRef.current = engine;
 
-    // Load initial level (or detect friend-shared ?challenge=LEVEL-SEED / ?room=CODE deep-links!)
+    // Load initial level (or detect friend-shared ?custom=CODE / ?challenge=LEVEL-SEED / ?room=CODE deep-links!)
     const params = new URLSearchParams(window.location.search);
+    const customParam = params.get('custom');
     const challengeParam = params.get('challenge');
     const roomParam = params.get('room');
+    const decodedCustom = customParam ? decodeCustomLevelConfig(customParam) : null;
 
-    if (challengeParam) {
+    if (decodedCustom) {
+      activeCustomConfigRef.current = decodedCustom;
+      const customPuzzle = generateCustomPuzzle(decodedCustom);
+      setCurrentPuzzle(customPuzzle);
+      setBlocksRemaining(customPuzzle.arrows.length);
+      setStageScore(0);
+      setCombo(0);
+      setOverlay({ type: 'level_briefing', puzzle: customPuzzle });
+      engine.loadPuzzle(customPuzzle, null);
+      showToast(tRef.current.customLoadedToast);
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (challengeParam) {
       const [lvStr, seedStr] = challengeParam.split('-');
       const lvNum = Math.max(1, Math.min(200, Number.parseInt(lvStr || '1', 10) || 1));
       const seedNum = Number.parseInt(seedStr || '', 10) || undefined;
@@ -937,6 +1011,22 @@ export default function App() {
     }
     setActivePvPMatch(null);
     setGhostProgress(null);
+    activeCustomConfigRef.current = null;
+    if (nextMode === 'zen') {
+      // Auto-tune background soundtrack to relaxing Chill Lo-Fi (unless player muted music)
+      setPlayer((p) => {
+        const curStyle: MusicStyle = p.musicStyle || (p.musicEnabled ? 'upbeat' : 'off');
+        if (curStyle === 'upbeat') {
+          soundEngine.setMusicStyle('chill');
+          return { ...p, musicStyle: 'chill', musicEnabled: true };
+        }
+        return p;
+      });
+      const zenLvl = generatePuzzleLevel(player.currentLevel);
+      loadPuzzleIntoEngine(zenLvl, 'zen', null);
+      showToast(t.zenActiveTip);
+      return;
+    }
     if (nextMode === 'daily') {
       const dailyLvl = generateDailyPuzzle(getTodayDateKey());
       loadPuzzleIntoEngine(dailyLvl, 'daily', null);
@@ -944,6 +1034,15 @@ export default function App() {
     }
     const lvl = generatePuzzleLevel(player.currentLevel);
     loadPuzzleIntoEngine(lvl, nextMode, null);
+  };
+
+  const handlePlayCustomCube = (config: CustomLevelConfig) => {
+    soundEngine.playLevelStart();
+    setActivePvPMatch(null);
+    setGhostProgress(null);
+    activeCustomConfigRef.current = config;
+    const customLvl = generateCustomPuzzle(config);
+    loadPuzzleIntoEngine(customLvl, mode === 'zen' ? 'zen' : 'endless', null);
   };
 
   const handleUseHint = () => {
@@ -1040,9 +1139,10 @@ export default function App() {
 
   const handleNextLevel = () => {
     soundEngine.playLevelStart();
-    if (mode === 'daily') {
+    if (mode === 'daily' || currentPuzzle.level === 0) {
+      activeCustomConfigRef.current = null;
       const lvl = generatePuzzleLevel(player.currentLevel);
-      loadPuzzleIntoEngine(lvl, 'endless', null);
+      loadPuzzleIntoEngine(lvl, mode === 'zen' ? 'zen' : 'endless', null);
       return;
     }
     const nextNum = currentPuzzle.level + 1;
@@ -1052,6 +1152,11 @@ export default function App() {
 
   const handleReplayLevel = () => {
     soundEngine.playLevelStart();
+    if (currentPuzzle.level === 0 && activeCustomConfigRef.current) {
+      const customLvl = generateCustomPuzzle(activeCustomConfigRef.current);
+      loadPuzzleIntoEngine(customLvl, mode === 'zen' ? 'zen' : 'endless', null);
+      return;
+    }
     if (mode === 'daily') {
       const dailyLvl = generateDailyPuzzle(getTodayDateKey());
       loadPuzzleIntoEngine(dailyLvl, 'daily', null);
@@ -1541,6 +1646,7 @@ export default function App() {
     if (currentPuzzle.obstacles.some((o) => o.type === 'redirect')) candidates.push('redirect');
     if (currentPuzzle.obstacles.some((o) => o.type === 'spinner')) candidates.push('spinner');
     if (currentPuzzle.obstacles.some((o) => o.type === 'reflect')) candidates.push('reflect');
+    if (currentPuzzle.obstacles.some((o) => o.type === 'portal')) candidates.push('portal');
     if (currentPuzzle.obstacles.some((o) => o.type === 'stop')) candidates.push('stop');
     if (currentPuzzle.edgeRails.some((r) => r.mode !== 'face')) candidates.push('edgeRail');
     if (currentPuzzle.edgeRails.some((r) => r.mode === 'face')) candidates.push('faceRail');
@@ -1607,6 +1713,10 @@ export default function App() {
             soundEngine.playClick();
             setActiveModal('levels');
           }}
+          onOpenEditor={() => {
+            soundEngine.playClick();
+            setActiveModal('editor');
+          }}
           onOpenShop={() => {
             soundEngine.playClick();
             setActiveModal('shop');
@@ -1637,6 +1747,16 @@ export default function App() {
             className="pointer-events-none fixed top-28 left-1/2 z-30 -translate-x-1/2 rounded-full border border-cyan-400/50 bg-[#161B22]/90 px-4 py-1.5 text-sm font-bold text-white shadow-lg whitespace-nowrap"
           >
             {cheerBubble.text}
+          </div>
+        )}
+
+        {/* 5x Chain-Reaction Super-Magnet Banner */}
+        {magnetBanner && (
+          <div
+            key={magnetBanner.key}
+            className="pointer-events-none fixed top-28 left-1/2 z-30 -translate-x-1/2 rounded-full border border-cyan-400/70 bg-gradient-to-r from-cyan-500 via-sky-500 to-amber-400 px-4 py-1 text-xs font-extrabold tracking-wide text-slate-950 shadow-lg whitespace-nowrap"
+          >
+            ⚡ {t.magnetChainBanner}
           </div>
         )}
 
@@ -1749,6 +1869,14 @@ export default function App() {
             onSelectLevel={handleSelectLevel}
             onUnlockLevel={handleUnlockLevel}
             onOpenShop={() => setActiveModal('shop')}
+            onClose={() => setActiveModal(null)}
+          />
+        )}
+
+        {activeModal === 'editor' && (
+          <CubeEditorModal
+            t={t}
+            onPlayCustom={handlePlayCustomCube}
             onClose={() => setActiveModal(null)}
           />
         )}

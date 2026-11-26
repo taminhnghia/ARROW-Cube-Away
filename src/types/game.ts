@@ -1,4 +1,4 @@
-export type GameMode = 'endless' | 'timed' | 'daily' | 'pvp';
+export type GameMode = 'endless' | 'zen' | 'timed' | 'daily' | 'pvp';
 
 export type Language = 'vi' | 'en' | 'ja' | 'ko';
 
@@ -12,6 +12,7 @@ export type MechanicTutorialId =
   | 'redirect'
   | 'spinner'
   | 'reflect'
+  | 'portal'
   | 'stop'
   | 'edgeRail'
   | 'faceRail'
@@ -64,13 +65,40 @@ export interface SurfaceArrowData {
   keyRole?: 'key' | 'locked';
 }
 
-/** Surface directional pad (fixed 90° redirect, rotating 90° spinner, 180° rebound reflect) or stop gate */
+/** Surface directional pad (90° redirect, rotating 90° spinner, 180° reflect, bidirectional portal) or stop gate */
 export interface SurfaceObstacle {
   id: string;
-  type: 'stop' | 'redirect' | 'spinner' | 'reflect';
+  type: 'stop' | 'redirect' | 'spinner' | 'reflect' | 'portal';
   cell: SurfaceCell;
-  /** For 'redirect' & 'spinner': unit tangent direction that bends sliding arrows */
+  /** For 'redirect', 'spinner', & 'portal' exit: unit tangent direction on this face */
   dir?: Vec3Int;
+  /** For 'portal': shared pair ID linking Portal A <-> Portal B on different faces */
+  portalPairId?: string;
+  /** For 'portal': color pair index (0 = Cyan-Violet, 1 = Emerald-Lime) */
+  portalColorIdx?: number;
+}
+
+export type CustomShapeId =
+  | 'cube3'
+  | 'cube4'
+  | 'cube5'
+  | 'cube6'
+  | 'lshape'
+  | 'tarch'
+  | 'frame'
+  | 'cross';
+
+export interface CustomLevelConfig {
+  id: string;
+  name: string;
+  shape: CustomShapeId;
+  seed: number;
+  stopCount: number;
+  redirectCount: number;
+  portalPairs: number;
+  railCount: number;
+  multiHeadDensity: 'low' | 'medium' | 'high';
+  createdAt?: number;
 }
 
 /**
@@ -203,6 +231,8 @@ export interface BlockInteractionResult {
   blockedById: string | null;
   usedBomb?: boolean;
   usedWand?: boolean;
+  usedMagnet?: boolean;
+  usedPortal?: boolean;
   arrowKind?: ArrowKind;
   blockedReason?: 'arrow' | 'wall' | 'frozen' | 'locked' | 'stop_unlocked';
   thawedAny?: boolean;

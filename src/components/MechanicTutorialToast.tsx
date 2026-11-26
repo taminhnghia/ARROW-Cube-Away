@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Repeat,
   ChevronsLeftRight,
+  Orbit,
 } from 'lucide-react';
 import { Translations } from '../i18n/translations';
 import { MechanicTutorialId } from '../types/game';
@@ -61,6 +62,13 @@ export const MechanicTutorialToast: React.FC<MechanicTutorialToastProps> = ({
           desc: t.tutReflectDesc,
           icon: <Repeat className="h-4 w-4 text-orange-500" />,
           accent: 'border-orange-400/60 dark:border-orange-500/40',
+        };
+      case 'portal':
+        return {
+          title: t.mechPortal,
+          desc: t.tutPortalDesc,
+          icon: <Orbit className="h-4 w-4 text-cyan-500" />,
+          accent: 'border-indigo-400/70 dark:border-cyan-500/50',
         };
       case 'stop':
         return {

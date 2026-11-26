@@ -1189,6 +1189,54 @@ class SoundEngine {
       osc.stop(t + 0.36);
     });
   }
+
+  /** Ethereal stereo-shimmer warp sound when an arrow teleports through a Portal pair */
+  public playPortalWarp(): void {
+    this.vibrate([12, 14, 24]);
+    const sfx = this.ensureSfx();
+    if (!sfx) return;
+    const { ctx, bus } = sfx;
+    const now = ctx.currentTime;
+    [440, 659.25, 1318.5].forEach((f, idx) => {
+      const t = now + idx * 0.025;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f * 0.85, t);
+      osc.frequency.exponentialRampToValueAtTime(f * 1.65, t + 0.22);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.13, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      osc.connect(g);
+      g.connect(bus);
+      osc.start(t);
+      osc.stop(t + 0.3);
+    });
+  }
+
+  /** Crisp magnetic snap & soaring power chord for 5x Chain-Reaction Super-Magnet! */
+  public playMagnetChain(): void {
+    this.vibrate([18, 16, 32]);
+    const sfx = this.ensureSfx();
+    if (!sfx) return;
+    const { ctx, bus } = sfx;
+    const now = ctx.currentTime;
+    [523.25, 783.99, 1046.5, 1567.98].forEach((f, idx) => {
+      const t = now + idx * 0.032;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = idx % 2 === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(f * 0.94, t);
+      osc.frequency.exponentialRampToValueAtTime(f * 1.06, t + 0.18);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.15, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      osc.connect(g);
+      g.connect(bus);
+      osc.start(t);
+      osc.stop(t + 0.3);
+    });
+  }
 }
 
 export const soundEngine = new SoundEngine();

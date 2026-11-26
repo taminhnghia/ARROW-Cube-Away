@@ -115,7 +115,7 @@ const SKIN_PALETTES: Record<CubeSkinId, SkinPalette> = {
     crystalDark: 0xeaf2fc,
     crystalLight: 0xf6faff,
     crystalEmissive: 0xbfd4ee,
-    crystalOpacity: 0.54,
+    crystalOpacity: 0.80,
     edgeColor: 0x64748b,
     gridColor: 0x94a3b8,
     bgDark: 0xdbeafe,
@@ -132,7 +132,7 @@ const SKIN_PALETTES: Record<CubeSkinId, SkinPalette> = {
     crystalDark: 0x164e63,
     crystalLight: 0x0e7490,
     crystalEmissive: 0x083344,
-    crystalOpacity: 0.44,
+    crystalOpacity: 0.74,
     edgeColor: 0xbae6fd,
     gridColor: 0x38bdf8,
     bgDark: 0x071a29,
@@ -149,7 +149,7 @@ const SKIN_PALETTES: Record<CubeSkinId, SkinPalette> = {
     crystalDark: 0x15151a,
     crystalLight: 0x22222b,
     crystalEmissive: 0x09090d,
-    crystalOpacity: 0.58,
+    crystalOpacity: 0.82,
     edgeColor: 0xf59e0b,
     gridColor: 0x78350f,
     bgDark: 0x09090d,
@@ -371,6 +371,7 @@ interface SpinePoint {
   pos: THREE.Vector3;
   normal: THREE.Vector3;
   arc: number;
+  jump?: boolean;
 }
 
 interface StaticSegTransform {
@@ -480,6 +481,16 @@ interface SpinnerEntity {
   flashTimer: number;
 }
 
+interface PortalEntity {
+  id: string;
+  pairId: string;
+  colorIdx: number;
+  group: THREE.Group;
+  vortexMesh: THREE.Mesh;
+  ringMesh: THREE.Mesh;
+  pos: THREE.Vector3;
+}
+
 export interface ArrowEngineCallbacks {
   onBlockResult: (result: BlockInteractionResult) => void;
   onHoverArrow?: () => void;
@@ -581,11 +592,11 @@ function pushTransitionPoint(
   }
 }
 
-/** Converts raw control points into a corner-filleted cumulative-arc SpinePoint array */
+/** Converts raw control points into a corner-filleted cumulative-arc SpinePoint array (respecting zero-bridge portal jumps) */
 function filletControlPoints(
-  controlPts: { pos: THREE.Vector3; normal: THREE.Vector3 }[]
+  controlPts: { pos: THREE.Vector3; normal: THREE.Vector3; jump?: boolean }[]
 ): SpinePoint[] {
-  const smoothPts: { pos: THREE.Vector3; normal: THREE.Vector3 }[] = [];
+  const smoothPts: { pos: THREE.Vector3; normal: THREE.Vector3; jump?: boolean }[] = [];
   if (controlPts.length <= 2) {
     smoothPts.push(...controlPts);
   } else {
@@ -595,12 +606,17 @@ function filletControlPoints(
       const curr = controlPts[i];
       const next = controlPts[i + 1];
 
+      if (curr.jump || next.jump) {
+        smoothPts.push(curr);
+        continue;
+      }
+
       const inVec = curr.pos.clone().sub(prev.pos);
       const outVec = next.pos.clone().sub(curr.pos);
       const inLen = inVec.length();
       const outLen = outVec.length();
 
-      if (inLen > 0.05 && outLen > 0.05) {
+      if (inLen > 0.05 && outLen > 0.05 && inLen < 1.35 && outLen < 1.35) {
         const inDir = inVec.clone().divideScalar(inLen);
         const outDir = outVec.clone().divideScalar(outLen);
         const dot = inDir.dot(outDir);
@@ -630,14 +646,19 @@ function filletControlPoints(
   let acc = 0;
   for (let i = 0; i < smoothPts.length; i++) {
     if (i > 0) {
-      const d = smoothPts[i].pos.distanceTo(smoothPts[i - 1].pos);
-      if (d < 0.002) continue;
-      acc += d;
+      if (smoothPts[i].jump) {
+        acc += 0.008;
+      } else {
+        const d = smoothPts[i].pos.distanceTo(smoothPts[i - 1].pos);
+        if (d < 0.002) continue;
+        acc += d;
+      }
     }
     spine.push({
       pos: smoothPts[i].pos,
       normal: smoothPts[i].normal,
       arc: acc,
+      jump: smoothPts[i].jump,
     });
   }
   return spine;
@@ -645,7 +666,7 @@ function filletControlPoints(
 
 /**
  * Builds a smooth filleted spine for an ordered cell chain + optional curved escape path
- * (following 90° redirect pads AND golden 2-face edge wrap rails before shooting 24u into space!)
+ * (following 90° redirect pads, spinners, 180° reflectors, portals AND golden rails before shooting 24u into space!)
  */
 function buildLinearSpineWithRunway(
   orderedCells: SurfaceCell[],
@@ -653,7 +674,7 @@ function buildLinearSpineWithRunway(
   tailExtendDir: Vec3Int | null,
   escapeTrace?: EscapeTraceResult
 ): { spine: SpinePoint[]; bodyLen: number } {
-  const bodyCtrl: { pos: THREE.Vector3; normal: THREE.Vector3 }[] = [];
+  const bodyCtrl: { pos: THREE.Vector3; normal: THREE.Vector3; jump?: boolean }[] = [];
 
   for (let i = 0; i < orderedCells.length; i++) {
     const c = orderedCells[i];
@@ -695,21 +716,27 @@ function buildLinearSpineWithRunway(
   const bodySpine = filletControlPoints(bodyCtrl);
   const bodyLen = Math.max(0.35, bodySpine[bodySpine.length - 1]?.arc ?? 0.35);
 
-  // Build escape runway continuation (either curved through redirects/edge rails, or straight off cube)
-  const runwayCtrl: { pos: THREE.Vector3; normal: THREE.Vector3 }[] = [
+  // Build escape runway continuation (curved through redirects/rails & instant jump across portal pairs!)
+  const runwayCtrl: { pos: THREE.Vector3; normal: THREE.Vector3; jump?: boolean }[] = [
     { pos: headBase.clone(), normal: headNormVec.clone() },
   ];
 
   let prevCell = headCell;
   let exitDirVec = headDirVec.clone();
   let exitNormVec = headNormVec.clone();
+  const portalJumpSet = new Set(escapeTrace?.portalJumpIndices ?? []);
 
   if (escapeTrace && escapeTrace.pathCells.length > 0) {
-    for (const pc of escapeTrace.pathCells) {
-      pushTransitionPoint(runwayCtrl, prevCell, pc);
+    for (let i = 0; i < escapeTrace.pathCells.length; i++) {
+      const pc = escapeTrace.pathCells[i];
+      const isJump = i > 0 && portalJumpSet.has(i - 1);
+      if (!isJump) {
+        pushTransitionPoint(runwayCtrl, prevCell, pc);
+      }
       runwayCtrl.push({
         pos: cellWorldCenter(pc),
         normal: new THREE.Vector3(pc.normal.x, pc.normal.y, pc.normal.z),
+        jump: isJump || undefined,
       });
       prevCell = pc;
     }
@@ -730,6 +757,7 @@ function buildLinearSpineWithRunway(
       pos: runwaySpine[i].pos,
       normal: runwaySpine[i].normal,
       arc: bodyLen + runwaySpine[i].arc,
+      jump: runwaySpine[i].jump,
     });
   }
 
@@ -799,6 +827,17 @@ function sampleSpine(
     const a = spine[i];
     const b = spine[i + 1];
     if (clamped <= b.arc || i === spine.length - 2) {
+      if (b.jump) {
+        const nextIdx = Math.min(spine.length - 1, i + 2);
+        outPos.copy(b.pos);
+        outNormal.copy(b.normal);
+        if (nextIdx > i + 1) {
+          outTangent.subVectors(spine[nextIdx].pos, b.pos).normalize();
+        } else {
+          outTangent.set(1, 0, 0);
+        }
+        return;
+      }
       const span = Math.max(0.0001, b.arc - a.arc);
       const t = THREE.MathUtils.clamp((clamped - a.arc) / span, 0, 1);
       outPos.lerpVectors(a.pos, b.pos, t);
@@ -957,8 +996,8 @@ export class ArrowSceneEngine {
   private glowPlane: THREE.Mesh;
   private glowTex: THREE.CanvasTexture;
 
-  // Live Path Preview Laser Sight (curves through 90° redirects & 2-face edge rails!)
-  private previewLine: THREE.Line;
+  // Live Path Preview Laser Sight (curves through 90° redirects, portals & rails without cutting across cube!)
+  private previewLine: THREE.LineSegments;
   private previewLineMat: THREE.LineBasicMaterial;
   private previewBeacon: THREE.Mesh;
   private previewBeaconMat: THREE.MeshBasicMaterial;
@@ -979,6 +1018,9 @@ export class ArrowSceneEngine {
   private padFrameGeo: THREE.BoxGeometry;
   private spinnerDiscGeo: THREE.CylinderGeometry;
   private spinnerRingGeo: THREE.TorusGeometry;
+  private portalOuterRingGeo: THREE.TorusGeometry;
+  private portalInnerRingGeo: THREE.TorusGeometry;
+  private portalCoreGeo: THREE.CylinderGeometry;
   private faceRailTrackGeo: THREE.BoxGeometry;
   private faceRailBaseGeo: THREE.BoxGeometry;
   private iceCrystalGeo: THREE.OctahedronGeometry;
@@ -996,6 +1038,10 @@ export class ArrowSceneEngine {
   private spinnerMagentaMat: THREE.MeshStandardMaterial;
   private spinnerRingMat: THREE.MeshStandardMaterial;
   private reflectCoralMat: THREE.MeshStandardMaterial;
+  private portalMatA: THREE.MeshStandardMaterial;
+  private portalCoreMatA: THREE.MeshStandardMaterial;
+  private portalMatB: THREE.MeshStandardMaterial;
+  private portalCoreMatB: THREE.MeshStandardMaterial;
   private padBaseMat: THREE.MeshStandardMaterial;
   private railGoldMat: THREE.MeshStandardMaterial;
   private railGlowMat: THREE.MeshStandardMaterial;
@@ -1012,6 +1058,7 @@ export class ArrowSceneEngine {
   private scratchPtsX: number[] = [];
   private scratchPtsY: number[] = [];
   private scratchPtsZ: number[] = [];
+  private scratchPtsJump: boolean[] = [];
 
   // Active puzzle state
   private currentVoxels: Vec3Int[] = [];
@@ -1027,6 +1074,7 @@ export class ArrowSceneEngine {
   private spinnerDirOverrides = new Map<string, Vec3Int>();
   private spinnerHitMeshes: THREE.Mesh[] = [];
   private spinnerVersion = 0;
+  private portalEntities = new Map<string, PortalEntity>();
   private locksActive = false;
   private hoveredHeadIndex = 0;
   private skin: CubeSkinId = 'neon';
@@ -1164,8 +1212,8 @@ export class ArrowSceneEngine {
     this.puzzleGroup.add(this.statusGroup);
     this.scene.add(this.puzzleGroup);
 
-    // Live Path Preview Laser Line & Endpoint Beacon
-    this.previewPositions = new Float32Array(64 * 3);
+    // Live Path Preview Laser LineSegments & Endpoint Beacon
+    this.previewPositions = new Float32Array(128 * 3);
     const previewGeo = new THREE.BufferGeometry();
     previewGeo.setAttribute('position', new THREE.BufferAttribute(this.previewPositions, 3));
     previewGeo.setDrawRange(0, 0);
@@ -1176,7 +1224,7 @@ export class ArrowSceneEngine {
       depthTest: true,
       depthWrite: false,
     });
-    this.previewLine = new THREE.Line(previewGeo, this.previewLineMat);
+    this.previewLine = new THREE.LineSegments(previewGeo, this.previewLineMat);
     this.previewLine.frustumCulled = false;
     this.previewLine.renderOrder = 9;
     this.previewLine.visible = false;
@@ -1201,7 +1249,7 @@ export class ArrowSceneEngine {
     this.headGeo = createArrowheadGeometry();
     this.hitGeo = new THREE.BoxGeometry(0.94, 0.28, 0.94);
 
-    // Obstacle, Edge Rail, Frozen Ice & Key/Lock shared geometries
+    // Obstacle, Portal, Edge Rail, Frozen Ice & Key/Lock shared geometries
     this.chevronGeo = createChevronGeometry();
     this.stopBaseGeo = new THREE.CylinderGeometry(0.31, 0.34, 0.085, 8);
     this.stopBarGeo = new THREE.BoxGeometry(0.32, 0.036, 0.1);
@@ -1211,6 +1259,9 @@ export class ArrowSceneEngine {
     this.padFrameGeo = new THREE.BoxGeometry(0.76, 0.032, 0.76);
     this.spinnerDiscGeo = new THREE.CylinderGeometry(0.36, 0.38, 0.036, 20);
     this.spinnerRingGeo = new THREE.TorusGeometry(0.36, 0.026, 10, 28);
+    this.portalOuterRingGeo = new THREE.TorusGeometry(0.35, 0.044, 12, 32);
+    this.portalInnerRingGeo = new THREE.TorusGeometry(0.21, 0.026, 10, 24);
+    this.portalCoreGeo = new THREE.CylinderGeometry(0.29, 0.29, 0.024, 24);
     this.faceRailTrackGeo = new THREE.BoxGeometry(0.075, 0.052, 0.92);
     this.faceRailBaseGeo = new THREE.BoxGeometry(0.56, 0.024, 0.88);
     this.iceCrystalGeo = new THREE.OctahedronGeometry(0.24, 0);
@@ -1265,6 +1316,34 @@ export class ArrowSceneEngine {
       emissiveIntensity: 0.95,
       roughness: 0.15,
       metalness: 0.35,
+    });
+    this.portalMatA = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x6366f1,
+      emissiveIntensity: 1.15,
+      roughness: 0.12,
+      metalness: 0.3,
+    });
+    this.portalCoreMatA = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.68,
+      roughness: 0.2,
+      metalness: 0.15,
+    });
+    this.portalMatB = new THREE.MeshStandardMaterial({
+      color: 0x34d399,
+      emissive: 0x10b981,
+      emissiveIntensity: 1.15,
+      roughness: 0.12,
+      metalness: 0.3,
+    });
+    this.portalCoreMatB = new THREE.MeshStandardMaterial({
+      color: 0x064e3b,
+      emissive: 0x84cc16,
+      emissiveIntensity: 0.68,
+      roughness: 0.2,
+      metalness: 0.15,
     });
     this.padBaseMat = new THREE.MeshStandardMaterial({
       color: 0x0c2440,
@@ -1475,11 +1554,11 @@ export class ArrowSceneEngine {
       pal.crystalOpacity ??
       (isRubik
         ? this.theme === 'dark'
-          ? 0.48
-          : 0.42
+          ? 0.78
+          : 0.76
         : this.theme === 'dark'
-        ? 0.46
-        : 0.42);
+        ? 0.76
+        : 0.74);
     const edgeHex =
       pal.edgeColor ??
       (isRubik
@@ -1498,23 +1577,23 @@ export class ArrowSceneEngine {
         const mat = child.material as THREE.MeshPhysicalMaterial;
         mat.color.setHex(shellColor);
         mat.emissive.setHex(shellEmissive);
-        mat.emissiveIntensity = isInk ? 0.18 : isRubik ? 0.16 : 0.38;
+        mat.emissiveIntensity = isInk ? 0.16 : isRubik ? 0.14 : 0.32;
         mat.opacity = shellOpacity;
       }
       if (child instanceof THREE.LineSegments && child.userData.isCrystalEdge) {
         const mat = child.material as THREE.LineBasicMaterial;
         mat.color.setHex(edgeHex);
-        mat.opacity = isInk ? 0.65 : this.theme === 'dark' ? 0.88 : 0.72;
+        mat.opacity = isInk ? 0.68 : this.theme === 'dark' ? 0.88 : 0.72;
       }
       if (child instanceof THREE.LineSegments && child.userData.isCrystalInnerEdge) {
         const mat = child.material as THREE.LineBasicMaterial;
         mat.color.setHex(edgeHex);
-        mat.opacity = isInk ? 0.18 : this.theme === 'dark' ? 0.28 : 0.2;
+        mat.opacity = isInk ? 0.08 : this.theme === 'dark' ? 0.11 : 0.09;
       }
       if (child instanceof THREE.LineSegments && child.userData.isCrystalGrid) {
         const mat = child.material as THREE.LineBasicMaterial;
         mat.color.setHex(gridHex);
-        mat.opacity = isInk ? 0.24 : this.theme === 'dark' ? 0.24 : 0.2;
+        mat.opacity = isInk ? 0.22 : this.theme === 'dark' ? 0.2 : 0.18;
       }
     });
   }
@@ -1572,6 +1651,7 @@ export class ArrowSceneEngine {
     this.hoveredSpinnerId = null;
     this.grabbedSpinnerId = null;
     this.spinnerVersion++;
+    this.portalEntities.clear();
 
     while (this.mechanicsGroup.children.length > 0) {
       this.mechanicsGroup.remove(this.mechanicsGroup.children[0]);
@@ -1771,6 +1851,51 @@ export class ArrowSceneEngine {
         chevB.scale.set(0.86, 1, 0.86);
         chevB.renderOrder = 3;
         group.add(chevB);
+      } else if (obs.type === 'portal' && obs.dir) {
+        // Bidirectional Wormhole Portal Ring (Pair 0 = Cyan-Indigo, Pair 1 = Emerald-Lime)
+        const dir = new THREE.Vector3(obs.dir.x, obs.dir.y, obs.dir.z).normalize();
+        const right = new THREE.Vector3().crossVectors(normal, dir).normalize();
+        _mat4.makeBasis(right, normal, dir);
+        group.position.copy(pos);
+        group.quaternion.setFromRotationMatrix(_mat4);
+
+        const cIdx = obs.portalColorIdx ?? 0;
+        const ringMat = cIdx === 0 ? this.portalMatA : this.portalMatB;
+        const coreMat = cIdx === 0 ? this.portalCoreMatA : this.portalCoreMatB;
+
+        const core = new THREE.Mesh(this.portalCoreGeo, coreMat);
+        core.position.y = 0.015;
+        core.renderOrder = 3;
+        group.add(core);
+
+        const outerRing = new THREE.Mesh(this.portalOuterRingGeo, ringMat);
+        outerRing.rotation.x = Math.PI / 2;
+        outerRing.position.y = 0.042;
+        outerRing.renderOrder = 3;
+        group.add(outerRing);
+
+        const vortexGroup = new THREE.Mesh(this.portalInnerRingGeo, ringMat);
+        vortexGroup.rotation.x = Math.PI / 2;
+        vortexGroup.position.y = 0.056;
+        vortexGroup.renderOrder = 3;
+        group.add(vortexGroup);
+
+        // Exit direction indicator chevron pointing along obs.dir (+Z)
+        const exitChev = new THREE.Mesh(this.chevronGeo, ringMat);
+        exitChev.position.set(0, 0.06, 0.16);
+        exitChev.scale.set(0.7, 0.9, 0.7);
+        exitChev.renderOrder = 3;
+        group.add(exitChev);
+
+        this.portalEntities.set(obs.id, {
+          id: obs.id,
+          pairId: obs.portalPairId ?? obs.id,
+          colorIdx: cIdx,
+          group,
+          vortexMesh: vortexGroup,
+          ringMesh: outerRing,
+          pos: pos.clone(),
+        });
       }
 
       this.mechanicsGroup.add(group);
@@ -1963,15 +2088,20 @@ export class ArrowSceneEngine {
     const headNorm = ent.headNormalVecs[targetHeadIdx] ?? ent.headNormalVecs[0];
     const headSpec = ent.data.heads[targetHeadIdx] ?? ent.data.heads[0];
 
-    const ctrlPts: { pos: THREE.Vector3; normal: THREE.Vector3 }[] = [
+    const ctrlPts: { pos: THREE.Vector3; normal: THREE.Vector3; jump?: boolean }[] = [
       { pos: headPos.clone().addScaledVector(headNorm, 0.03), normal: headNorm.clone() },
     ];
 
+    const portalJumpSet = new Set(check.portalJumpIndices ?? []);
     let prevCell = headSpec.cell;
-    for (const pc of check.pathCells) {
-      pushTransitionPoint(ctrlPts, prevCell, pc);
+    for (let i = 0; i < check.pathCells.length; i++) {
+      const pc = check.pathCells[i];
+      const isJump = i > 0 && portalJumpSet.has(i - 1);
+      if (!isJump) {
+        pushTransitionPoint(ctrlPts, prevCell, pc);
+      }
       const pn = new THREE.Vector3(pc.normal.x, pc.normal.y, pc.normal.z).normalize();
-      ctrlPts.push({ pos: cellWorldCenter(pc, SURFACE_OFFSET + 0.03), normal: pn });
+      ctrlPts.push({ pos: cellWorldCenter(pc, SURFACE_OFFSET + 0.03), normal: pn, jump: isJump || undefined });
       prevCell = pc;
     }
 
@@ -1988,7 +2118,9 @@ export class ArrowSceneEngine {
         pos: lastPt.clone().addScaledVector(exitDirVec, 2.3),
         normal: exitNormVec,
       });
-      this.previewLineMat.color.setHex(this.skin === 'ink' ? 0x0284c7 : 0x22e8ff);
+      this.previewLineMat.color.setHex(
+        check.crossedPortalIds.length > 0 ? 0x38bdf8 : this.skin === 'ink' ? 0x0284c7 : 0x22e8ff
+      );
       this.previewBeaconMat.color.setHex(this.skin === 'ink' ? 0x0284c7 : 0x34d399);
     } else {
       const stopLen = check.pathCells.length === 0 ? Math.max(0.25, Math.min(check.distanceSteps, 1.0)) : 0.45;
@@ -2000,18 +2132,27 @@ export class ArrowSceneEngine {
       this.previewBeaconMat.color.setHex(0xff3d64);
     }
 
-    const count = Math.min(ctrlPts.length, 64);
-    for (let i = 0; i < count; i++) {
-      this.previewPositions[i * 3] = ctrlPts[i].pos.x;
-      this.previewPositions[i * 3 + 1] = ctrlPts[i].pos.y;
-      this.previewPositions[i * 3 + 2] = ctrlPts[i].pos.z;
+    // Write LineSegments pairs while skipping cross-cube portal jumps!
+    let vertCount = 0;
+    for (let i = 0; i < ctrlPts.length - 1 && vertCount + 2 <= 128; i++) {
+      if (ctrlPts[i + 1].jump) continue;
+      const a = ctrlPts[i].pos;
+      const b = ctrlPts[i + 1].pos;
+      this.previewPositions[vertCount * 3] = a.x;
+      this.previewPositions[vertCount * 3 + 1] = a.y;
+      this.previewPositions[vertCount * 3 + 2] = a.z;
+      vertCount++;
+      this.previewPositions[vertCount * 3] = b.x;
+      this.previewPositions[vertCount * 3 + 1] = b.y;
+      this.previewPositions[vertCount * 3 + 2] = b.z;
+      vertCount++;
     }
     const attr = this.previewLine.geometry.getAttribute('position') as THREE.BufferAttribute;
     attr.needsUpdate = true;
-    this.previewLine.geometry.setDrawRange(0, count);
-    this.previewLine.visible = count >= 2;
+    this.previewLine.geometry.setDrawRange(0, vertCount);
+    this.previewLine.visible = vertCount >= 2;
 
-    const endPt = ctrlPts[count - 1];
+    const endPt = ctrlPts[ctrlPts.length - 1];
     this.previewBeacon.position.copy(endPt.pos);
     this.previewBeacon.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), endPt.normal);
     this.previewBeacon.visible = true;
@@ -2047,13 +2188,13 @@ export class ArrowSceneEngine {
       color: 0xffffff,
       vertexColors: true,
       emissive: this.theme === 'dark' ? atmos.crystalEmissive : 0x162238,
-      emissiveIntensity: 0.18,
-      roughness: 0.18,
-      metalness: 0.12,
-      clearcoat: 0.95,
-      clearcoatRoughness: 0.12,
+      emissiveIntensity: 0.14,
+      roughness: 0.28,
+      metalness: 0.1,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.18,
       transparent: true,
-      opacity: this.theme === 'dark' ? 0.48 : 0.42,
+      opacity: this.theme === 'dark' ? 0.78 : 0.76,
       depthTest: true,
       depthWrite: false,
       polygonOffset: true,
@@ -2071,7 +2212,7 @@ export class ArrowSceneEngine {
     const innerEdgesMat = new THREE.LineBasicMaterial({
       color: this.theme === 'dark' ? atmos.edge : 0x6366f1,
       transparent: true,
-      opacity: this.theme === 'dark' ? 0.24 : 0.18,
+      opacity: this.theme === 'dark' ? 0.11 : 0.09,
       depthTest: false,
       depthWrite: false,
     });
@@ -2429,14 +2570,17 @@ export class ArrowSceneEngine {
     const ptsX = this.scratchPtsX;
     const ptsY = this.scratchPtsY;
     const ptsZ = this.scratchPtsZ;
+    const ptsJump = this.scratchPtsJump;
     ptsX.length = 0;
     ptsY.length = 0;
     ptsZ.length = 0;
+    ptsJump.length = 0;
 
     sampleSpine(spine, tailInsetArc, _v1, _v2, _v3);
     ptsX.push(_v1.x);
     ptsY.push(_v1.y);
     ptsZ.push(_v1.z);
+    ptsJump.push(false);
 
     for (let i = 0; i < spine.length; i++) {
       const sp = spine[i];
@@ -2444,6 +2588,7 @@ export class ArrowSceneEngine {
         ptsX.push(sp.pos.x);
         ptsY.push(sp.pos.y);
         ptsZ.push(sp.pos.z);
+        ptsJump.push(Boolean(sp.jump));
       }
     }
 
@@ -2451,13 +2596,14 @@ export class ArrowSceneEngine {
     ptsX.push(_v1.x);
     ptsY.push(_v1.y);
     ptsZ.push(_v1.z);
+    ptsJump.push(false);
 
     const numPts = ptsX.length;
     const numSegs = Math.max(0, numPts - 1);
 
     for (let i = 0; i < ent.segCap; i++) {
       const idx = ent.segStart + i;
-      if (i < numSegs) {
+      if (i < numSegs && !ptsJump[i + 1]) {
         _v1.set(ptsX[i], ptsY[i], ptsZ[i]);
         _v2.set(ptsX[i + 1], ptsY[i + 1], ptsZ[i + 1]);
         _v3.subVectors(_v2, _v1);
@@ -2983,6 +3129,47 @@ export class ArrowSceneEngine {
     return planSteps.length;
   }
 
+  /** Chain-Reaction Super-Magnet: triggered every 5x combo to magnetically auto-pull 1 free arrow off the cube! */
+  public triggerMagnetChain(): boolean {
+    if (this.disposed) return false;
+    const activeData = this.getActiveArrowData();
+    if (activeData.length === 0) return false;
+    const free = getFreeArrows(
+      activeData,
+      this.currentVoxels,
+      this.currentObstacles,
+      this.currentEdgeRails,
+      this.getFrozenMap(),
+      this.locksActive,
+      this.disabledStopIds,
+      this.spinnerDirOverrides
+    );
+    if (free.length === 0) return false;
+
+    const pick = (this.locksActive ? free.find((a) => a.keyRole === 'key') : null) ?? free[0];
+    const ent = this.entities.get(pick.id);
+    if (!ent || ent.removed || ent.state !== 'idle') return false;
+
+    const clearHeadIdx = Math.max(
+      0,
+      findClearHeadIndex(
+        pick,
+        activeData,
+        this.voxelSet,
+        this.currentObstacles,
+        this.currentEdgeRails,
+        this.disabledStopIds,
+        this.spinnerDirOverrides
+      )
+    );
+    const pos = ent.headWorldPositions[clearHeadIdx] ?? ent.headWorldPositions[0];
+    this.spawnShockwave(pos, 0x22e8ff, 2.35);
+    this.spawnShockwave(pos, 0xfacc15, 1.75);
+    this.spawnParticles(pos, COLOR_CYAN_PARTICLE, 18, 6.8);
+    this.triggerArrow(ent, clearHeadIdx, false, true);
+    return true;
+  }
+
   public getRemainingBlockIds(): string[] {
     const ids: string[] = [];
     for (const ent of this.entities.values()) {
@@ -3058,7 +3245,8 @@ export class ArrowSceneEngine {
   private triggerArrow(
     ent: ArrowEntity,
     preferredHeadIdx = 0,
-    usedWand = false
+    usedWand = false,
+    usedMagnet = false
   ): void {
     if (ent.removed || ent.state === 'flying' || ent.state === 'exploding' || ent.state === 'bouncing') return;
 
@@ -3159,23 +3347,37 @@ export class ArrowSceneEngine {
       ent.offset = 0;
       ent.lastRenderedOffset = -999;
 
-      if (!usedWand) {
+      if (!usedWand && !usedMagnet) {
         this.lastPreMoveSnapshot = this.getBoardStateSnapshot();
       }
       ent.state = 'flying';
-      ent.velocity = 13.5 + check.turnsCount * 2.5 + (usedWand ? 3.0 : 0);
+      ent.velocity = 13.5 + check.turnsCount * 2.5 + (usedWand || usedMagnet ? 3.2 : 0);
       ent.flyTime = 0;
 
       const comboBoost = Math.min(this.comboCount, 10) * 0.008;
       this.recoilVel.addScaledVector(launchHeadDir, -(1.35 + comboBoost * 10));
       this.shakeIntensity = Math.max(this.shakeIntensity, 0.065 + comboBoost);
       this.rotShakeIntensity = Math.max(this.rotShakeIntensity, 0.012 + comboBoost * 0.6);
-      if (this.comboCount >= 3 || check.turnsCount > 0 || usedWand) {
+      if (this.comboCount >= 3 || check.turnsCount > 0 || usedWand || usedMagnet) {
         this.fovOffset = Math.min(this.fovOffset, -1.1 - Math.min(this.comboCount, 8) * 0.14);
       }
 
+      const usedPortal = check.crossedPortalIds.length > 0;
+      if (usedPortal) {
+        for (const pid of new Set(check.crossedPortalIds)) {
+          const pEnt = this.portalEntities.get(pid);
+          if (pEnt) {
+            const pHex = pEnt.colorIdx === 0 ? 0x38bdf8 : 0x34d399;
+            this.spawnShockwave(pEnt.pos, pHex, 1.9);
+            this.spawnParticles(pEnt.pos, _color.setHex(pHex), 14, 5.4);
+          }
+        }
+      }
+
       const burstCount = 15 + Math.min(this.comboCount, 8) * 2 + check.turnsCount * 5;
-      const burstColor = usedWand
+      const burstColor = usedMagnet
+        ? COLOR_CYAN_PARTICLE
+        : usedWand
         ? COLOR_GOLD_KEY
         : ent.data.kind === 'dual'
         ? launchHeadIdx === 0
@@ -3187,7 +3389,9 @@ export class ArrowSceneEngine {
       this.spawnParticles(launchHeadPos, burstColor, burstCount, 6.2);
       this.spawnShockwave(
         launchHeadPos,
-        usedWand
+        usedMagnet
+          ? 0x22e8ff
+          : usedWand
           ? 0xfacc15
           : ent.data.kind === 'dual'
           ? launchHeadIdx === 0
@@ -3212,6 +3416,8 @@ export class ArrowSceneEngine {
         cleared: true,
         blockedById: null,
         usedWand,
+        usedMagnet,
+        usedPortal,
         arrowKind: ent.data.kind,
         thawedAny,
         unlockedLocks,
@@ -3796,6 +4002,10 @@ export class ArrowSceneEngine {
     this.spinnerMagentaMat.emissiveIntensity = 0.88 + Math.sin(elapsed * 4.8) * 0.24;
     this.spinnerRingMat.emissiveIntensity = 0.65 + Math.cos(elapsed * 3.8) * 0.18;
     this.reflectCoralMat.emissiveIntensity = 0.85 + Math.sin(elapsed * 5.0) * 0.22;
+    this.portalMatA.emissiveIntensity = 1.05 + Math.sin(elapsed * 4.4) * 0.3;
+    this.portalCoreMatA.emissiveIntensity = 0.62 + Math.cos(elapsed * 3.8) * 0.2;
+    this.portalMatB.emissiveIntensity = 1.05 + Math.sin(elapsed * 4.4 + 1.4) * 0.3;
+    this.portalCoreMatB.emissiveIntensity = 0.62 + Math.cos(elapsed * 3.8 + 1.4) * 0.2;
     this.railGlowMat.emissiveIntensity = 0.82 + Math.sin(elapsed * 3.0) * 0.2;
     this.iceMat.emissiveIntensity = 0.45 + Math.sin(elapsed * 2.6) * 0.16;
     this.keyGoldMat.emissiveIntensity = 0.78 + Math.sin(elapsed * 4.0) * 0.22;
@@ -4083,6 +4293,13 @@ export class ArrowSceneEngine {
       sp.dialGroup.scale.setScalar(scaleBoost);
     }
 
+    // Animate glowing bidirectional Portal Wormhole rings (smooth continuous rotation & subtle breathing)
+    for (const portal of this.portalEntities.values()) {
+      portal.vortexMesh.rotation.z += dt * 2.8;
+      const pScale = 1.0 + Math.sin(elapsed * 4.2 + portal.colorIdx * 1.6) * 0.06;
+      portal.ringMesh.scale.setScalar(pScale);
+    }
+
     let particlesDirty = false;
     for (let i = 0; i < this.particles.length; i++) {
       const p = this.particles[i];
@@ -4174,6 +4391,9 @@ export class ArrowSceneEngine {
     this.padFrameGeo.dispose();
     this.spinnerDiscGeo.dispose();
     this.spinnerRingGeo.dispose();
+    this.portalOuterRingGeo.dispose();
+    this.portalInnerRingGeo.dispose();
+    this.portalCoreGeo.dispose();
     this.faceRailTrackGeo.dispose();
     this.faceRailBaseGeo.dispose();
     this.iceCrystalGeo.dispose();
@@ -4196,6 +4416,10 @@ export class ArrowSceneEngine {
     this.spinnerMagentaMat.dispose();
     this.spinnerRingMat.dispose();
     this.reflectCoralMat.dispose();
+    this.portalMatA.dispose();
+    this.portalCoreMatA.dispose();
+    this.portalMatB.dispose();
+    this.portalCoreMatB.dispose();
     this.padBaseMat.dispose();
     this.railGoldMat.dispose();
     this.railGlowMat.dispose();

@@ -26,6 +26,7 @@ import {
   RefreshCw,
   Repeat,
   ChevronsLeftRight,
+  Orbit,
 } from 'lucide-react';
 import { Translations } from '../i18n/translations';
 import { DifficultyTier, PuzzleLevel } from '../types/game';
@@ -135,6 +136,9 @@ export const LevelOverlay: React.FC<LevelOverlayProps> = ({
           const redirectCount = puzzle.obstacles.filter((o) => o.type === 'redirect').length;
           const spinnerCount = puzzle.obstacles.filter((o) => o.type === 'spinner').length;
           const reflectCount = puzzle.obstacles.filter((o) => o.type === 'reflect').length;
+          const portalPairCount = Math.floor(
+            puzzle.obstacles.filter((o) => o.type === 'portal').length / 2
+          );
           const stopCount = puzzle.obstacles.filter((o) => o.type === 'stop').length;
           const edgeRailCount = puzzle.edgeRails.filter((r) => r.mode !== 'face').length;
           const faceRailCount = puzzle.edgeRails.filter((r) => r.mode === 'face').length;
@@ -146,6 +150,7 @@ export const LevelOverlay: React.FC<LevelOverlayProps> = ({
             redirectCount > 0 ||
             spinnerCount > 0 ||
             reflectCount > 0 ||
+            portalPairCount > 0 ||
             stopCount > 0 ||
             edgeRailCount > 0 ||
             faceRailCount > 0 ||
@@ -188,7 +193,11 @@ export const LevelOverlay: React.FC<LevelOverlayProps> = ({
                 </div>
 
                 <h2 className="mt-3.5 font-display text-2xl font-extrabold tracking-tight text-slate-900 dark:text-slate-100">
-                  {puzzle.isDaily ? t.dailyCubeTitle : `${t.level} ${puzzle.level} · ${puzzle.shapeName}`}
+                  {puzzle.isDaily
+                    ? t.dailyCubeTitle
+                    : puzzle.level === 0
+                    ? `${t.customCubeLabel} · ${puzzle.shapeName}`
+                    : `${t.level} ${puzzle.level} · ${puzzle.shapeName}`}
                 </h2>
                 <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                   {puzzle.isDaily ? `${puzzle.shapeName} — ${t.dailyCubeSub}` : t.levelBriefingSub}
@@ -266,6 +275,13 @@ export const LevelOverlay: React.FC<LevelOverlayProps> = ({
                         <span className="font-mono-tabular opacity-80">×{reflectCount}</span>
                       </span>
                     )}
+                    {portalPairCount > 0 && (
+                      <span className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50 dark:bg-indigo-950/50 px-2 py-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                        <Orbit className="h-3 w-3 text-cyan-500" />
+                        <span>{t.mechPortal}</span>
+                        <span className="font-mono-tabular opacity-80">×{portalPairCount}</span>
+                      </span>
+                    )}
                     {stopCount > 0 && (
                       <span className="inline-flex items-center gap-1.5 rounded-md border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/50 px-2 py-1 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
                         <OctagonAlert className="h-3 w-3" />
@@ -305,7 +321,7 @@ export const LevelOverlay: React.FC<LevelOverlayProps> = ({
                 )}
 
                 <div className="mt-5 flex items-center gap-2">
-                  {onChallengeFriend && !puzzle.isDaily && (
+                  {onChallengeFriend && !puzzle.isDaily && puzzle.level > 0 && (
                     <button
                       onClick={() => onChallengeFriend(puzzle.level, puzzle.seed)}
                       title={t.challengeFriend}
@@ -372,6 +388,8 @@ export const LevelOverlay: React.FC<LevelOverlayProps> = ({
                 <p className="mt-1 text-sm text-slate-600 dark:text-slate-400 font-mono-tabular">
                   {overlay.isDaily && overlay.elapsedSec !== undefined
                     ? `${Math.floor(overlay.elapsedSec / 60)}:${String(overlay.elapsedSec % 60).padStart(2, '0')} · ${overlay.score.toLocaleString()} pts`
+                    : overlay.level === 0
+                    ? `${t.customCubeLabel} · ${overlay.score.toLocaleString()} pts`
                     : `${t.level} ${overlay.level} · ${overlay.score.toLocaleString()} pts`}
                 </p>
 

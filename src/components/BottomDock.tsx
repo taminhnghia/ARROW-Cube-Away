@@ -13,6 +13,7 @@ import {
   Sparkles,
   Undo2,
   Check,
+  Leaf,
 } from 'lucide-react';
 import { Translations } from '../i18n/translations';
 import { GameMode } from '../types/game';
@@ -66,10 +67,12 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           className={`mb-2 text-center text-xs font-medium tracking-tight ${
             bombArmed
               ? 'text-orange-600 dark:text-orange-400 font-semibold'
+              : mode === 'zen'
+              ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
               : 'text-slate-500 dark:text-slate-400'
           }`}
         >
-          {bombArmed ? t.bombArmedTip : t.dragOrTapTip}
+          {bombArmed ? t.bombArmedTip : mode === 'zen' ? t.zenActiveTip : t.dragOrTapTip}
         </p>
       )}
 
@@ -110,6 +113,17 @@ export const BottomDock: React.FC<BottomDockProps> = ({
             >
               <InfinityIcon className="h-3.5 w-3.5" />
               <span>{t.modeEndless}</span>
+            </button>
+            <button
+              onClick={() => onSelectMode('zen')}
+              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                mode === 'zen'
+                  ? 'bg-white dark:bg-[#1E2530] text-emerald-600 dark:text-emerald-400 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-300'
+              }`}
+            >
+              <Leaf className="h-3.5 w-3.5" />
+              <span>{t.modeZen}</span>
             </button>
             <button
               onClick={() => onSelectMode('timed')}
