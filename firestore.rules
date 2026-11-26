@@ -1,0 +1,346 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidInt(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidActivePuzzle(p) {
+      return p == null || (
+        p is map &&
+        p.keys().hasAll(['level', 'mode', 'remainingIds', 'score', 'combo', 'elapsedSec']) &&
+        p.keys().hasOnly(['level', 'mode', 'remainingIds', 'score', 'combo', 'elapsedSec']) &&
+        isValidInt(p.level, 1, 100000) &&
+        (p.mode == 'endless' || p.mode == 'timed') &&
+        p.remainingIds is list &&
+        p.remainingIds.size() <= 500 &&
+        (p.remainingIds.size() == 0 || (p.remainingIds[0] is string && p.remainingIds[0].size() <= 32)) &&
+        isValidInt(p.score, 0, 100000000) &&
+        isValidInt(p.combo, 0, 1000) &&
+        isValidInt(p.elapsedSec, 0, 86400)
+      );
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'currentLevel', 'highestLevel', 'coins',
+          'hearts', 'maxHearts', 'regenLevel', 'lastHeartRegenAt',
+          'hints', 'bombs', 'scans', 'totalScore', 'bestTimedScore',
+          'pvpWins', 'blocksClearedTotal', 'language', 'theme',
+          'friendIds', 'dailyMissionDate', 'dailyMissions',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'currentLevel', 'highestLevel', 'coins',
+          'hearts', 'maxHearts', 'regenLevel', 'lastHeartRegenAt',
+          'hints', 'bombs', 'scans', 'wands', 'activeSkin', 'unlockedSkins',
+          'dailyCubeCompletedDate', 'dailyCubeBestTimeSec',
+          'winStreak', 'bestWinStreak', 'totalStars', 'loginStreakDay',
+          'lastLoginClaimDate', 'claimedPassTiers',
+          'totalScore', 'bestTimedScore',
+          'pvpWins', 'blocksClearedTotal', 'language', 'theme',
+          'friendIds', 'dailyMissionDate', 'dailyMissions',
+          'activePuzzle', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        data.uid == userId &&
+        isValidString(data.displayName, 1, 40) &&
+        isValidInt(data.currentLevel, 1, 100000) &&
+        isValidInt(data.highestLevel, 1, 100000) &&
+        isValidInt(data.coins, 0, 100000000) &&
+        isValidInt(data.hearts, 0, 20) &&
+        isValidInt(data.maxHearts, 3, 10) &&
+        isValidInt(data.regenLevel, 0, 5) &&
+        isValidInt(data.lastHeartRegenAt, 0, 9999999999999) &&
+        isValidInt(data.hints, 0, 10000) &&
+        isValidInt(data.bombs, 0, 10000) &&
+        isValidInt(data.scans, 0, 10000) &&
+        (!('wands' in data) || isValidInt(data.wands, 0, 10000)) &&
+        (!('activeSkin' in data) || data.activeSkin in ['neon', 'ink', 'arctic', 'luxury']) &&
+        (!('unlockedSkins' in data) || (data.unlockedSkins is list && data.unlockedSkins.size() <= 10 && data.unlockedSkins.hasOnly(['neon', 'ink', 'arctic', 'luxury']))) &&
+        (!('dailyCubeCompletedDate' in data) || isValidString(data.dailyCubeCompletedDate, 0, 16)) &&
+        (!('dailyCubeBestTimeSec' in data) || isValidInt(data.dailyCubeBestTimeSec, 0, 86400)) &&
+        (!('winStreak' in data) || isValidInt(data.winStreak, 0, 10000)) &&
+        (!('bestWinStreak' in data) || isValidInt(data.bestWinStreak, 0, 10000)) &&
+        (!('totalStars' in data) || isValidInt(data.totalStars, 0, 1000000)) &&
+        (!('loginStreakDay' in data) || isValidInt(data.loginStreakDay, 0, 7)) &&
+        (!('lastLoginClaimDate' in data) || isValidString(data.lastLoginClaimDate, 0, 16)) &&
+        (!('claimedPassTiers' in data) || (data.claimedPassTiers is list && data.claimedPassTiers.size() <= 20 && (data.claimedPassTiers.size() == 0 || isValidInt(data.claimedPassTiers[0], 1, 20)))) &&
+        isValidInt(data.totalScore, 0, 1000000000) &&
+        isValidInt(data.bestTimedScore, 0, 100000000) &&
+        isValidInt(data.pvpWins, 0, 1000000) &&
+        isValidInt(data.blocksClearedTotal, 0, 100000000) &&
+        (data.language == 'vi' || data.language == 'en' || data.language == 'ja' || data.language == 'ko') &&
+        (data.theme == 'light' || data.theme == 'dark') &&
+        data.friendIds is list &&
+        data.friendIds.size() <= 50 &&
+        (data.friendIds.size() == 0 || isValidId(data.friendIds[0])) &&
+        isValidString(data.dailyMissionDate, 0, 16) &&
+        data.dailyMissions is list &&
+        data.dailyMissions.size() <= 5 &&
+        (data.dailyMissions.size() == 0 || data.dailyMissions[0] is map) &&
+        (!('activePuzzle' in data) || isValidActivePuzzle(data.activePuzzle)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'avatarInitials', 'highestLevel',
+          'totalScore', 'bestTimedScore', 'pvpWins', 'isPublic',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'avatarInitials', 'highestLevel',
+          'totalScore', 'bestTimedScore', 'pvpWins', 'isPublic',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        data.uid == userId &&
+        isValidString(data.displayName, 1, 40) &&
+        isValidString(data.avatarInitials, 1, 4) &&
+        isValidInt(data.highestLevel, 1, 100000) &&
+        isValidInt(data.totalScore, 0, 1000000000) &&
+        isValidInt(data.bestTimedScore, 0, 100000000) &&
+        isValidInt(data.pvpWins, 0, 1000000) &&
+        data.isPublic == true &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMatch(data, matchId) {
+      return data.keys().hasAll([
+          'matchId', 'seed', 'levelDifficulty', 'totalBlocks', 'status',
+          'hostId', 'hostName', 'hostProgress', 'hostScore',
+          'guestId', 'guestName', 'guestProgress', 'guestScore',
+          'winnerId', 'startedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'matchId', 'seed', 'levelDifficulty', 'totalBlocks', 'status',
+          'hostId', 'hostName', 'hostProgress', 'hostScore',
+          'guestId', 'guestName', 'guestProgress', 'guestScore',
+          'winnerId', 'startedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.matchId) &&
+        data.matchId == matchId &&
+        data.matchId.size() >= 4 &&
+        data.matchId.size() <= 32 &&
+        isValidInt(data.seed, 1, 2147483647) &&
+        isValidInt(data.levelDifficulty, 1, 100) &&
+        isValidInt(data.totalBlocks, 1, 500) &&
+        (data.status == 'waiting' || data.status == 'playing' || data.status == 'finished') &&
+        isValidId(data.hostId) &&
+        isValidString(data.hostName, 1, 40) &&
+        isValidInt(data.hostProgress, 0, 500) &&
+        isValidInt(data.hostScore, 0, 10000000) &&
+        isValidString(data.guestId, 0, 128) &&
+        isValidString(data.guestName, 0, 40) &&
+        isValidInt(data.guestProgress, 0, 500) &&
+        isValidInt(data.guestScore, 0, 10000000) &&
+        isValidString(data.winnerId, 0, 128) &&
+        isValidInt(data.startedAt, 0, 9999999999999) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection: /users/{userId} (Owner-Only Private Save) ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'currentLevel', 'highestLevel', 'coins',
+          'hearts', 'maxHearts', 'regenLevel', 'lastHeartRegenAt',
+          'hints', 'bombs', 'scans', 'wands', 'activeSkin', 'unlockedSkins',
+          'dailyCubeCompletedDate', 'dailyCubeBestTimeSec',
+          'winStreak', 'bestWinStreak', 'totalStars', 'loginStreakDay',
+          'lastLoginClaimDate', 'claimedPassTiers',
+          'totalScore', 'bestTimedScore',
+          'pvpWins', 'blocksClearedTotal', 'language', 'theme',
+          'friendIds', 'dailyMissionDate', 'dailyMissions',
+          'activePuzzle', 'updatedAt'
+        ]);
+
+      allow delete: if isVerified() && isValidId(userId) && isOwner(userId);
+    }
+
+    // --- Collection: /leaderboard/{userId} (PII-Free Public Rankings) ---
+    match /leaderboard/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && existing().isPublic == true;
+      allow list: if isSignedIn() && resource.data.isPublic == true;
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidLeaderboardEntry(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidLeaderboardEntry(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'avatarInitials', 'highestLevel',
+          'totalScore', 'bestTimedScore', 'pvpWins', 'updatedAt'
+        ]);
+
+      allow delete: if isVerified() && isValidId(userId) && isOwner(userId);
+    }
+
+    // --- Collection: /matches/{matchId} (Online 1v1 PvP Rooms) ---
+    match /matches/{matchId} {
+      allow get: if isSignedIn() && isValidId(matchId) && (
+        existing().status == 'waiting' ||
+        existing().hostId == request.auth.uid ||
+        existing().guestId == request.auth.uid
+      );
+
+      allow list: if isSignedIn() && (
+        resource.data.status == 'waiting' ||
+        resource.data.hostId == request.auth.uid ||
+        resource.data.guestId == request.auth.uid
+      );
+
+      allow create: if isVerified() &&
+        isValidId(matchId) &&
+        isValidMatch(incoming(), matchId) &&
+        incoming().hostId == request.auth.uid &&
+        incoming().guestId == '' &&
+        incoming().guestName == '' &&
+        incoming().status == 'waiting' &&
+        incoming().hostProgress == 0 &&
+        incoming().guestProgress == 0 &&
+        incoming().hostScore == 0 &&
+        incoming().guestScore == 0 &&
+        incoming().winnerId == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(matchId) &&
+        isValidMatch(incoming(), matchId) &&
+        existing().status != 'finished' &&
+        incoming().matchId == existing().matchId &&
+        incoming().seed == existing().seed &&
+        incoming().levelDifficulty == existing().levelDifficulty &&
+        incoming().totalBlocks == existing().totalBlocks &&
+        incoming().hostId == existing().hostId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Guest joins a waiting room
+          (
+            existing().status == 'waiting' &&
+            existing().hostId != request.auth.uid &&
+            existing().guestId == '' &&
+            incoming().guestId == request.auth.uid &&
+            incoming().guestName.size() >= 1 &&
+            incoming().status == 'playing' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'guestId', 'guestName', 'status', 'startedAt', 'updatedAt'
+            ])
+          ) ||
+          // Action 2: Host updates own progress / finishes or forfeits
+          (
+            existing().status == 'playing' &&
+            existing().hostId == request.auth.uid &&
+            incoming().guestId == existing().guestId &&
+            incoming().hostProgress >= existing().hostProgress &&
+            incoming().hostProgress <= existing().totalBlocks &&
+            (
+              incoming().status == 'playing' ||
+              (incoming().status == 'finished' && incoming().winnerId == request.auth.uid && incoming().hostProgress == existing().totalBlocks) ||
+              (incoming().status == 'finished' && incoming().winnerId == existing().guestId)
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'hostProgress', 'hostScore', 'status', 'winnerId', 'updatedAt'
+            ])
+          ) ||
+          // Action 3: Guest updates own progress / finishes or forfeits
+          (
+            existing().status == 'playing' &&
+            existing().guestId == request.auth.uid &&
+            incoming().guestId == existing().guestId &&
+            incoming().guestProgress >= existing().guestProgress &&
+            incoming().guestProgress <= existing().totalBlocks &&
+            (
+              incoming().status == 'playing' ||
+              (incoming().status == 'finished' && incoming().winnerId == request.auth.uid && incoming().guestProgress == existing().totalBlocks) ||
+              (incoming().status == 'finished' && incoming().winnerId == existing().hostId)
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'guestProgress', 'guestScore', 'status', 'winnerId', 'updatedAt'
+            ])
+          ) ||
+          // Action 4: Host cancels a waiting room
+          (
+            existing().status == 'waiting' &&
+            existing().hostId == request.auth.uid &&
+            incoming().status == 'finished' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerified() &&
+        isValidId(matchId) &&
+        existing().hostId == request.auth.uid &&
+        existing().status == 'waiting';
+    }
+  }
+}

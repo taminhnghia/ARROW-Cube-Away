@@ -1,0 +1,212 @@
+export type GameMode = 'endless' | 'timed' | 'daily' | 'pvp';
+
+export type Language = 'vi' | 'en' | 'ja' | 'ko';
+
+export type ThemeMode = 'light' | 'dark';
+
+export type CubeSkinId = 'neon' | 'ink' | 'arctic' | 'luxury';
+
+export type MechanicTutorialId =
+  | 'dual'
+  | 'triple'
+  | 'redirect'
+  | 'spinner'
+  | 'reflect'
+  | 'stop'
+  | 'edgeRail'
+  | 'faceRail'
+  | 'frozen'
+  | 'keyLock';
+
+export type DifficultyTier = 'Easy' | 'Normal' | 'Hard' | 'Master' | 'Legend';
+
+export type MusicStyle = 'upbeat' | 'chill' | 'off';
+
+export type ArrowKind = 'single' | 'dual' | 'triple';
+
+export interface Vec3Int {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** A single square cell on the exterior surface of a 3D polycube */
+export interface SurfaceCell {
+  voxel: Vec3Int;
+  normal: Vec3Int; // unit axis vector pointing outward from voxel
+}
+
+export interface ArrowHeadSpec {
+  cell: SurfaceCell;
+  dir: Vec3Int;
+}
+
+export interface ArrowBranchSegment {
+  from: SurfaceCell;
+  to: SurfaceCell;
+}
+
+/** A winding 1-head, 2-head (2-direction), or 3-head (3-direction fork) 3D arrow on the polycube surface */
+export interface SurfaceArrowData {
+  id: string;
+  kind: ArrowKind;
+  /** All surface cells occupied by this arrow (for single/dual: ordered tail -> headA; for triple: hub + arm cells) */
+  cells: SurfaceCell[];
+  /** Explicit graph segments for branched (triple) arrows */
+  edges?: ArrowBranchSegment[];
+  /** Primary launch head direction */
+  headDir: Vec3Int;
+  /** All arrowheads & launch directions (1 for single, 2 for dual, 3 for triple) */
+  heads: ArrowHeadSpec[];
+  /** Number of arrow clears needed to thaw this frozen arrow (undefined or 0 = unfrozen) */
+  frozenLayers?: number;
+  /** Special golden key/lock relationship on Master+ puzzles */
+  keyRole?: 'key' | 'locked';
+}
+
+/** Surface directional pad (fixed 90° redirect, rotating 90° spinner, 180° rebound reflect) or stop gate */
+export interface SurfaceObstacle {
+  id: string;
+  type: 'stop' | 'redirect' | 'spinner' | 'reflect';
+  cell: SurfaceCell;
+  /** For 'redirect' & 'spinner': unit tangent direction that bends sliding arrows */
+  dir?: Vec3Int;
+}
+
+/**
+ * Physical golden guide rail:
+ * - mode === 'edge' (default): clamped on a 90° convex corner forcing arrows to wrap onto the adjacent 2nd face
+ * - mode === 'face': inlaid flat on a single surface cell creating a gleaming 2-way bidirectional golden track
+ */
+export interface EdgeRail {
+  id: string;
+  mode?: 'edge' | 'face';
+  voxel: Vec3Int;
+  normalA: Vec3Int;
+  normalB: Vec3Int;
+  /** For mode === 'face': unit tangent axis along which arrows travel bidirectionally (±axisDir) */
+  axisDir?: Vec3Int;
+}
+
+export interface PuzzleLevel {
+  level: number;
+  seed: number;
+  shapeName: string;
+  difficulty: DifficultyTier;
+  gridSummary: string;
+  timeLimitSec: number;
+  voxels: Vec3Int[];
+  arrows: SurfaceArrowData[];
+  obstacles: SurfaceObstacle[];
+  edgeRails: EdgeRail[];
+  isDaily?: boolean;
+  dailyDateKey?: string;
+}
+
+export interface DailyMission {
+  id: string;
+  type: 'clear_blocks' | 'complete_levels' | 'combo_streak' | 'timed_or_pvp';
+  target: number;
+  progress: number;
+  rewardCoins: number;
+  rewardHints: number;
+  claimed: boolean;
+}
+
+export interface ActivePuzzleSnapshot {
+  level: number;
+  mode: 'endless' | 'timed';
+  remainingIds: string[];
+  score: number;
+  combo: number;
+  elapsedSec: number;
+}
+
+export interface PlayerState {
+  uid: string;
+  displayName: string;
+  currentLevel: number;
+  highestLevel: number;
+  coins: number;
+  hearts: number;
+  maxHearts: number;
+  regenLevel: number; // 0..5 -> faster heart recovery
+  lastHeartRegenAt: number;
+  hints: number;
+  bombs: number;
+  scans: number;
+  wands: number;
+  activeSkin: CubeSkinId;
+  unlockedSkins: CubeSkinId[];
+  dailyCubeCompletedDate: string;
+  dailyCubeBestTimeSec: number;
+  seenMechanics: MechanicTutorialId[];
+  winStreak: number;
+  bestWinStreak: number;
+  totalStars: number;
+  levelStars: Record<string, number>;
+  loginStreakDay: number;
+  lastLoginClaimDate: string;
+  claimedPassTiers: number[];
+  totalScore: number;
+  bestTimedScore: number;
+  pvpWins: number;
+  blocksClearedTotal: number;
+  language: Language;
+  theme: ThemeMode;
+  soundEnabled: boolean;
+  musicEnabled: boolean;
+  musicStyle: MusicStyle;
+  hapticsEnabled: boolean;
+  remindersEnabled: boolean;
+  friendIds: string[];
+  unlockedLevels: number[];
+  completedLevels: number[];
+  dailyMissionDate: string;
+  dailyMissions: DailyMission[];
+  activePuzzle: ActivePuzzleSnapshot | null;
+  localUpdatedAt: number;
+}
+
+export interface LeaderboardEntry {
+  uid: string;
+  displayName: string;
+  avatarInitials: string;
+  highestLevel: number;
+  totalScore: number;
+  bestTimedScore: number;
+  pvpWins: number;
+  isPublic: boolean;
+}
+
+export interface PvPMatch {
+  matchId: string;
+  seed: number;
+  levelDifficulty: number;
+  totalBlocks: number;
+  status: 'waiting' | 'playing' | 'finished';
+  hostId: string;
+  hostName: string;
+  hostProgress: number;
+  hostScore: number;
+  guestId: string;
+  guestName: string;
+  guestProgress: number;
+  guestScore: number;
+  winnerId: string;
+  startedAt: number;
+}
+
+export interface BlockInteractionResult {
+  blockId: string;
+  cleared: boolean;
+  blockedById: string | null;
+  usedBomb?: boolean;
+  usedWand?: boolean;
+  arrowKind?: ArrowKind;
+  blockedReason?: 'arrow' | 'wall' | 'frozen' | 'locked' | 'stop_unlocked';
+  thawedAny?: boolean;
+  unlockedLocks?: boolean;
+  rotatedSpinners?: number;
+}
+

@@ -1,0 +1,6 @@
+{
+  "name": "Arrow Puzzle 3D",
+  "description": "Game giải đố kéo thả mũi tên 3D phong cách tối giản với góc quay 360 độ, hiệu ứng vật lý chân thực, đồng bộ đám mây, bảng xếp hạng và thi đấu trực tuyến.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

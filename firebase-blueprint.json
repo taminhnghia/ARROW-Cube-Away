@@ -1,0 +1,317 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private player progress, inventory, upgrades, and cloud-synced puzzle state.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "currentLevel": {
+          "type": "integer"
+        },
+        "highestLevel": {
+          "type": "integer"
+        },
+        "coins": {
+          "type": "integer"
+        },
+        "hearts": {
+          "type": "integer"
+        },
+        "maxHearts": {
+          "type": "integer"
+        },
+        "regenLevel": {
+          "type": "integer"
+        },
+        "lastHeartRegenAt": {
+          "type": "integer"
+        },
+        "hints": {
+          "type": "integer"
+        },
+        "bombs": {
+          "type": "integer"
+        },
+        "scans": {
+          "type": "integer"
+        },
+        "wands": {
+          "type": "integer"
+        },
+        "activeSkin": {
+          "type": "string",
+          "enum": ["neon", "ink", "arctic", "luxury"]
+        },
+        "unlockedSkins": {
+          "type": "array"
+        },
+        "dailyCubeCompletedDate": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "dailyCubeBestTimeSec": {
+          "type": "integer"
+        },
+        "winStreak": {
+          "type": "integer"
+        },
+        "bestWinStreak": {
+          "type": "integer"
+        },
+        "totalStars": {
+          "type": "integer"
+        },
+        "loginStreakDay": {
+          "type": "integer"
+        },
+        "lastLoginClaimDate": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "claimedPassTiers": {
+          "type": "array"
+        },
+        "totalScore": {
+          "type": "integer"
+        },
+        "bestTimedScore": {
+          "type": "integer"
+        },
+        "pvpWins": {
+          "type": "integer"
+        },
+        "blocksClearedTotal": {
+          "type": "integer"
+        },
+        "language": {
+          "type": "string",
+          "enum": ["vi", "en", "ja", "ko"]
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark"]
+        },
+        "friendIds": {
+          "type": "array"
+        },
+        "dailyMissionDate": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "dailyMissions": {
+          "type": "array"
+        },
+        "activePuzzle": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "currentLevel",
+        "highestLevel",
+        "coins",
+        "hearts",
+        "maxHearts",
+        "regenLevel",
+        "lastHeartRegenAt",
+        "hints",
+        "bombs",
+        "scans",
+        "totalScore",
+        "bestTimedScore",
+        "pvpWins",
+        "blocksClearedTotal",
+        "language",
+        "theme",
+        "friendIds",
+        "dailyMissionDate",
+        "dailyMissions",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public competitive ranking record containing zero PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "avatarInitials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4
+        },
+        "highestLevel": {
+          "type": "integer"
+        },
+        "totalScore": {
+          "type": "integer"
+        },
+        "bestTimedScore": {
+          "type": "integer"
+        },
+        "pvpWins": {
+          "type": "integer"
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "avatarInitials",
+        "highestLevel",
+        "totalScore",
+        "bestTimedScore",
+        "pvpWins",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PvPMatch": {
+      "title": "PvPMatch",
+      "description": "Real-time 1v1 online arrow puzzle race room.",
+      "type": "object",
+      "properties": {
+        "matchId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "seed": {
+          "type": "integer"
+        },
+        "levelDifficulty": {
+          "type": "integer"
+        },
+        "totalBlocks": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "playing", "finished"]
+        },
+        "hostId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "hostProgress": {
+          "type": "integer"
+        },
+        "hostScore": {
+          "type": "integer"
+        },
+        "guestId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "guestName": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "guestProgress": {
+          "type": "integer"
+        },
+        "guestScore": {
+          "type": "integer"
+        },
+        "winnerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "startedAt": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "matchId",
+        "seed",
+        "levelDifficulty",
+        "totalBlocks",
+        "status",
+        "hostId",
+        "hostName",
+        "hostProgress",
+        "hostScore",
+        "guestId",
+        "guestName",
+        "guestProgress",
+        "guestScore",
+        "winnerId",
+        "startedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only cloud save document per authenticated user."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public leaderboard records with zero PII."
+    },
+    "/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/PvPMatch" },
+      "description": "Real-time 1v1 online multiplayer puzzle match rooms."
+    }
+  }
+}
