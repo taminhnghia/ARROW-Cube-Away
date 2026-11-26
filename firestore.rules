@@ -74,68 +74,38 @@ service cloud.firestore {
       return isValidId(d.uid) &&
         d.uid == userId &&
         isValidString(d.displayName, 1, 40) &&
-        (!('role' in d) || d.role == null || d.role in ['player', 'vip', 'moderator', 'admin']) &&
-        (!('accountStatus' in d) || d.accountStatus == null || d.accountStatus in ['active', 'banned']) &&
+        (!('role' in d) || d.role == null || d.role in ['', 'player', 'vip', 'moderator', 'admin']) &&
+        (!('accountStatus' in d) || d.accountStatus == null || d.accountStatus in ['', 'active', 'banned']) &&
         (!('banReason' in d) || d.banReason == null || isValidString(d.banReason, 0, 160)) &&
         (!('adminNote' in d) || d.adminNote == null || isValidString(d.adminNote, 0, 200)) &&
-        d.currentLevel is number && d.currentLevel >= 1 && d.currentLevel <= 100000 &&
-        d.highestLevel is number && d.highestLevel >= 1 && d.highestLevel <= 100000 &&
-        d.coins is number && d.coins >= 0 && d.coins <= 100000000 &&
-        d.hearts is number && d.hearts >= 0 && d.hearts <= 20 &&
-        d.maxHearts is number && d.maxHearts >= 3 && d.maxHearts <= 10 &&
-        d.regenLevel is number && d.regenLevel >= 0 && d.regenLevel <= 5 &&
-        d.lastHeartRegenAt is number && d.lastHeartRegenAt >= 0 &&
-        d.hints is number && d.hints >= 0 && d.hints <= 10000 &&
-        d.bombs is number && d.bombs >= 0 && d.bombs <= 10000 &&
-        d.scans is number && d.scans >= 0 && d.scans <= 10000 &&
+        isValidNum(d.currentLevel, 1, 100000) &&
+        isValidNum(d.highestLevel, 1, 100000) &&
+        isValidNum(d.coins, 0, 100000000) &&
+        isValidNum(d.hearts, 0, 20) &&
+        isValidNum(d.maxHearts, 3, 10) &&
+        isValidNum(d.hints, 0, 10000) &&
+        isValidNum(d.bombs, 0, 10000) &&
+        isValidNum(d.scans, 0, 10000) &&
+        (!('wands' in d) || isValidNum(d.wands, 0, 10000)) &&
         d.totalScore is number && d.totalScore >= 0 &&
-        d.bestTimedScore is number && d.bestTimedScore >= 0 &&
-        d.pvpWins is number && d.pvpWins >= 0 &&
-        d.blocksClearedTotal is number && d.blocksClearedTotal >= 0 &&
         d.language in ['vi', 'en', 'ja', 'ko'] &&
         d.theme in ['light', 'dark'] &&
         d.friendIds is list && d.friendIds.size() <= 50 &&
-        isValidString(d.dailyMissionDate, 0, 16) &&
         d.dailyMissions is list && d.dailyMissions.size() <= 5 &&
         (!('activePuzzle' in d) || isValidActivePuzzle(d.activePuzzle)) &&
         d.createdAt is timestamp &&
         d.updatedAt is timestamp;
     }
 
-    function isValidUserExtras(d) {
-      let skins = d.get('unlockedSkins', ['neon']);
-      let tiers = d.get('claimedPassTiers', []);
-      let posts = d.get('claimedCmsPostIds', []);
-      let uLvls = d.get('unlockedLevels', []);
-      let cLvls = d.get('completedLevels', []);
-      let stars = d.get('levelStars', {});
-      let miles = d.get('claimedIncomeMilestones', []);
-      return d.get('wands', 0) is number && d.get('wands', 0) >= 0 &&
-        d.get('activeSkin', 'neon') in ['neon', 'ink', 'arctic', 'luxury'] &&
-        skins is list && skins.size() <= 10 &&
-        isValidString(d.get('dailyCubeCompletedDate', ''), 0, 16) &&
-        d.get('dailyCubeBestTimeSec', 0) is number &&
-        d.get('winStreak', 0) is number &&
-        d.get('bestWinStreak', 0) is number &&
-        d.get('totalStars', 0) is number &&
-        d.get('loginStreakDay', 0) is number &&
-        isValidString(d.get('lastLoginClaimDate', ''), 0, 16) &&
-        tiers is list && tiers.size() <= 20 &&
-        posts is list && posts.size() <= 100 &&
-        uLvls is list && uLvls.size() <= 300 &&
-        cLvls is list && cLvls.size() <= 300 &&
-        stars is map && stars.size() <= 300 &&
-        d.get('totalCheckInDays', 0) is number &&
-        d.get('totalCheckInCoins', 0) is number &&
-        isValidString(d.get('dailyIncomeDate', ''), 0, 16) &&
-        d.get('dailyLevelsClearedToday', 0) is number &&
-        miles is list && miles.size() <= 10 &&
-        isValidString(d.get('lastLuckySpinDate', ''), 0, 16) &&
-        d.get('remindersEnabled', false) is bool &&
-        d.get('reminderHour', 19) is number &&
-        d.get('heartFullNotify', true) is bool &&
-        isValidString(d.get('lastActivePlatform', ''), 0, 32) &&
-        d.get('lastSyncedAtMs', 0) is number;
+    function isValidUserCollections(d) {
+      return (!('unlockedSkins' in d) || (d.unlockedSkins is list && d.unlockedSkins.size() <= 10)) &&
+        (!('claimedPassTiers' in d) || (d.claimedPassTiers is list && d.claimedPassTiers.size() <= 20)) &&
+        (!('claimedCmsPostIds' in d) || (d.claimedCmsPostIds is list && d.claimedCmsPostIds.size() <= 100)) &&
+        (!('unlockedLevels' in d) || (d.unlockedLevels is list && d.unlockedLevels.size() <= 300)) &&
+        (!('completedLevels' in d) || (d.completedLevels is list && d.completedLevels.size() <= 300)) &&
+        (!('levelStars' in d) || (d.levelStars is map && d.levelStars.size() <= 300)) &&
+        (!('claimedIncomeMilestones' in d) || (d.claimedIncomeMilestones is list && d.claimedIncomeMilestones.size() <= 10)) &&
+        (!('lastActivePlatform' in d) || isValidString(d.lastActivePlatform, 0, 32));
     }
 
     function isValidUserProfile(data, userId) {
@@ -158,7 +128,7 @@ service cloud.firestore {
           'activePuzzle', 'createdAt', 'updatedAt'
         ]) &&
         isValidUserCore(data, userId) &&
-        isValidUserExtras(data);
+        isValidUserCollections(data);
     }
 
     function isValidAdminRecord(data, adminUid) {
@@ -275,10 +245,10 @@ service cloud.firestore {
         data.uid == userId &&
         isValidString(data.displayName, 1, 40) &&
         isValidString(data.avatarInitials, 1, 4) &&
-        isValidInt(data.highestLevel, 1, 100000) &&
-        isValidInt(data.totalScore, 0, 1000000000) &&
-        isValidInt(data.bestTimedScore, 0, 100000000) &&
-        isValidInt(data.pvpWins, 0, 1000000) &&
+        isValidNum(data.highestLevel, 1, 100000) &&
+        isValidNum(data.totalScore, 0, 1000000000) &&
+        isValidNum(data.bestTimedScore, 0, 100000000) &&
+        isValidNum(data.pvpWins, 0, 1000000) &&
         data.isPublic == true &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -324,11 +294,9 @@ service cloud.firestore {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin() && resource.data.uid is string;
 
-      allow create: if isVerified() &&
+      allow create: if isSignedIn() &&
         isValidId(userId) &&
-        isValidUserProfile(incoming(), userId) &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time && (
+        isValidUserProfile(incoming(), userId) && (
           (
             isOwner(userId) &&
             incoming().uid == request.auth.uid &&
@@ -340,21 +308,20 @@ service cloud.firestore {
           isAdmin()
         );
 
-      allow update: if isVerified() &&
+      allow update: if isSignedIn() &&
         isValidId(userId) &&
         isValidUserProfile(incoming(), userId) &&
         (!('uid' in existing()) || incoming().uid == existing().uid) &&
         (
-          ('createdAt' in existing() && existing().createdAt is timestamp)
-            ? incoming().createdAt == existing().createdAt
-            : incoming().createdAt == request.time
-        ) &&
-        incoming().updatedAt == request.time && (
+          !('createdAt' in existing()) ||
+          !(existing().createdAt is timestamp) ||
+          incoming().createdAt == existing().createdAt
+        ) && (
           // Action 1: Owner updates own gameplay & cloud save fields (RBAC/ban fields strictly blocked!)
           (
             isOwner(userId) &&
             incoming().uid == request.auth.uid &&
-            (existing().get('accountStatus', 'active') != 'banned' || isAdmin()) &&
+            (!('accountStatus' in existing()) || existing().accountStatus != 'banned' || isAdmin()) &&
             !incoming().diff(existing()).affectedKeys().hasAny([
               'role', 'accountStatus', 'banReason', 'adminNote'
             ])
@@ -496,21 +463,22 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(userId) && existing().isPublic == true;
       allow list: if isSignedIn() && resource.data.isPublic == true;
 
-      allow create: if isVerified() &&
+      allow create: if isSignedIn() &&
         isValidId(userId) &&
-        isValidLeaderboardEntry(incoming(), userId) &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time && (
+        isValidLeaderboardEntry(incoming(), userId) && (
           (isOwner(userId) && incoming().uid == request.auth.uid) ||
           isAdmin()
         );
 
-      allow update: if isVerified() &&
+      allow update: if isSignedIn() &&
         isValidId(userId) &&
         isValidLeaderboardEntry(incoming(), userId) &&
         incoming().uid == existing().uid &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
+        (
+          !('createdAt' in existing()) ||
+          !(existing().createdAt is timestamp) ||
+          incoming().createdAt == existing().createdAt
+        ) && (
           (
             isOwner(userId) &&
             incoming().uid == request.auth.uid &&

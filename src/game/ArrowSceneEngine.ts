@@ -1991,30 +1991,41 @@ export class ArrowSceneEngine {
         continue;
       }
 
-      // Classic 2-Face Corner Edge Wrap Rail (clamped on convex 90° exterior edge)
+      // 2-Face Corner Edge Wrap Rail (supports single-cell, continuous full-edge, and full-face golden frames!)
       const nA = new THREE.Vector3(rail.normalA.x, rail.normalA.y, rail.normalA.z).normalize();
       const nB = new THREE.Vector3(rail.normalB.x, rail.normalB.y, rail.normalB.z).normalize();
       const axis = new THREE.Vector3().crossVectors(nA, nB).normalize();
       const diag = new THREE.Vector3().addVectors(nA, nB).normalize();
       const side = new THREE.Vector3().crossVectors(diag, axis).normalize();
+      const isContinuousSpan = rail.spanKind === 'full_face' || rail.spanKind === 'full_edge';
 
       const group = new THREE.Group();
+      const edgeOffset = isContinuousSpan ? 0.525 : 0.54;
       group.position.set(
-        rail.voxel.x + (rail.normalA.x + rail.normalB.x) * 0.545,
-        rail.voxel.y + (rail.normalA.y + rail.normalB.y) * 0.545,
-        rail.voxel.z + (rail.normalA.z + rail.normalB.z) * 0.545
+        rail.voxel.x + (rail.normalA.x + rail.normalB.x) * edgeOffset,
+        rail.voxel.y + (rail.normalA.y + rail.normalB.y) * edgeOffset,
+        rail.voxel.z + (rail.normalA.z + rail.normalB.z) * edgeOffset
       );
       _mat4.makeBasis(side, diag, axis);
       group.quaternion.setFromRotationMatrix(_mat4);
 
       const coreBar = new THREE.Mesh(this.railBarGeo, this.railGoldMat);
       coreBar.rotation.z = Math.PI / 4;
-      coreBar.renderOrder = 3;
+      if (isContinuousSpan) {
+        // Sleek seamless continuous golden border strip fusing cleanly corner-to-corner across the whole face/edge
+        coreBar.scale.set(0.82, 0.82, 1.18);
+      } else {
+        coreBar.scale.set(0.92, 0.92, 0.98);
+      }
+      coreBar.renderOrder = 5;
       group.add(coreBar);
 
       const glowRidge = new THREE.Mesh(this.railWingGeo, this.railGlowMat);
-      glowRidge.position.y = 0.068;
-      glowRidge.renderOrder = 3;
+      glowRidge.position.y = isContinuousSpan ? 0.056 : 0.064;
+      if (isContinuousSpan) {
+        glowRidge.scale.set(0.85, 0.88, 1.25);
+      }
+      glowRidge.renderOrder = 5;
       group.add(glowRidge);
 
       this.mechanicsGroup.add(group);

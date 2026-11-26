@@ -140,7 +140,19 @@ export const LevelOverlay: React.FC<LevelOverlayProps> = ({
             puzzle.obstacles.filter((o) => o.type === 'portal').length / 2
           );
           const stopCount = puzzle.obstacles.filter((o) => o.type === 'stop').length;
-          const edgeRailCount = puzzle.edgeRails.filter((r) => r.mode !== 'face').length;
+          const fullFaceGroupCount = new Set(
+            puzzle.edgeRails
+              .filter((r) => r.mode !== 'face' && r.spanKind === 'full_face' && r.spanGroup)
+              .map((r) => r.spanGroup as string)
+          ).size;
+          const fullEdgeGroupCount = new Set(
+            puzzle.edgeRails
+              .filter((r) => r.mode !== 'face' && r.spanKind === 'full_edge' && r.spanGroup)
+              .map((r) => r.spanGroup as string)
+          ).size;
+          const edgeRailCount = puzzle.edgeRails.filter(
+            (r) => r.mode !== 'face' && r.spanKind !== 'full_face' && r.spanKind !== 'full_edge'
+          ).length;
           const faceRailCount = puzzle.edgeRails.filter((r) => r.mode === 'face').length;
           const dualCount = puzzle.arrows.filter((a) => a.kind === 'dual').length;
           const tripleCount = puzzle.arrows.filter((a) => a.kind === 'triple').length;
@@ -152,6 +164,8 @@ export const LevelOverlay: React.FC<LevelOverlayProps> = ({
             reflectCount > 0 ||
             portalPairCount > 0 ||
             stopCount > 0 ||
+            fullFaceGroupCount > 0 ||
+            fullEdgeGroupCount > 0 ||
             edgeRailCount > 0 ||
             faceRailCount > 0 ||
             dualCount > 0 ||
@@ -287,6 +301,20 @@ export const LevelOverlay: React.FC<LevelOverlayProps> = ({
                         <OctagonAlert className="h-3 w-3" />
                         <span>{t.mechStop}</span>
                         <span className="font-mono-tabular opacity-80">×{stopCount}</span>
+                      </span>
+                    )}
+                    {fullFaceGroupCount > 0 && (
+                      <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-400 dark:border-amber-600/80 bg-amber-100 dark:bg-amber-950/70 px-2 py-1 text-[11px] font-bold text-amber-800 dark:text-amber-200">
+                        <CornerUpRight className="h-3 w-3" />
+                        <span>Thanh vàng toàn mặt</span>
+                        <span className="font-mono-tabular opacity-85">×{fullFaceGroupCount}</span>
+                      </span>
+                    )}
+                    {fullEdgeGroupCount > 0 && (
+                      <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-950/60 px-2 py-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                        <CornerUpRight className="h-3 w-3" />
+                        <span>Thanh vàng toàn cạnh</span>
+                        <span className="font-mono-tabular opacity-80">×{fullEdgeGroupCount}</span>
                       </span>
                     )}
                     {edgeRailCount > 0 && (

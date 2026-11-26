@@ -79,9 +79,10 @@ export interface FirestoreErrorInfo {
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
-  path: string | null
+  path: string | null,
+  diagnostics?: Record<string, unknown>
 ): never {
-  const errInfo: FirestoreErrorInfo = {
+  const errInfo: FirestoreErrorInfo & { diagnostics?: Record<string, unknown> } = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
       userId: auth.currentUser?.uid,
@@ -97,6 +98,7 @@ export function handleFirestoreError(
     },
     operationType,
     path,
+    ...(diagnostics ? { diagnostics } : {}),
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
@@ -225,13 +227,13 @@ export async function syncCloudProfile(uid: string, state: PlayerState): Promise
     wands: sanitizeInt(state.wands, 0, 10000),
     activeSkin: safeActiveSkin,
     unlockedSkins: safeUnlockedSkins,
-    dailyCubeCompletedDate: (state.dailyCubeCompletedDate || '').slice(0, 16),
+    dailyCubeCompletedDate: String(state.dailyCubeCompletedDate || '').slice(0, 16),
     dailyCubeBestTimeSec: sanitizeInt(state.dailyCubeBestTimeSec, 0, 86400),
     winStreak: sanitizeInt(state.winStreak, 0, 10000),
     bestWinStreak: sanitizeInt(state.bestWinStreak, 0, 10000),
     totalStars: sanitizeInt(state.totalStars, 0, 1000000),
     loginStreakDay: sanitizeInt(state.loginStreakDay, 0, 7),
-    lastLoginClaimDate: (state.lastLoginClaimDate || '').slice(0, 16),
+    lastLoginClaimDate: String(state.lastLoginClaimDate || '').slice(0, 16),
     claimedPassTiers: Array.from(
       new Set<number>(
         (state.claimedPassTiers || [])
@@ -266,7 +268,7 @@ export async function syncCloudProfile(uid: string, state: PlayerState): Promise
     ),
     totalCheckInDays: sanitizeInt(state.totalCheckInDays ?? 0, 0, 100000),
     totalCheckInCoins: sanitizeInt(state.totalCheckInCoins ?? 0, 0, 100000000),
-    dailyIncomeDate: (state.dailyIncomeDate || '').slice(0, 16),
+    dailyIncomeDate: String(state.dailyIncomeDate || '').slice(0, 16),
     dailyLevelsClearedToday: sanitizeInt(state.dailyLevelsClearedToday ?? 0, 0, 1000),
     claimedIncomeMilestones: Array.from(
       new Set<number>(
@@ -275,11 +277,11 @@ export async function syncCloudProfile(uid: string, state: PlayerState): Promise
           .map((n) => sanitizeInt(n, 1, 50))
       )
     ).slice(0, 10),
-    lastLuckySpinDate: (state.lastLuckySpinDate || '').slice(0, 16),
+    lastLuckySpinDate: String(state.lastLuckySpinDate || '').slice(0, 16),
     remindersEnabled: Boolean(state.remindersEnabled),
     reminderHour: sanitizeInt(state.reminderHour ?? 19, 0, 23),
     heartFullNotify: Boolean(state.heartFullNotify ?? true),
-    lastActivePlatform: (state.lastActivePlatform || 'Web').trim().slice(0, 32),
+    lastActivePlatform: String(state.lastActivePlatform || 'Web').trim().slice(0, 32),
     lastSyncedAtMs: sanitizeInt(Date.now(), 0, 9999999999999),
     totalScore: sanitizeInt(state.totalScore, 0, 1000000000),
     bestTimedScore: sanitizeInt(state.bestTimedScore, 0, 100000000),
@@ -288,7 +290,7 @@ export async function syncCloudProfile(uid: string, state: PlayerState): Promise
     language: safeLanguage,
     theme: safeTheme,
     friendIds: sanitizeIdList(state.friendIds || [], 50),
-    dailyMissionDate: (state.dailyMissionDate || '').slice(0, 16),
+    dailyMissionDate: String(state.dailyMissionDate || '').slice(0, 16),
     dailyMissions: (Array.isArray(state.dailyMissions) ? state.dailyMissions : []).slice(0, 5),
     activePuzzle: safeActive,
   };
@@ -354,8 +356,7 @@ export async function syncCloudProfile(uid: string, state: PlayerState): Promise
       });
     }
   } catch (error) {
-    console.warn('syncCloudProfile schema diagnostics:', JSON.stringify(diagInfo));
-    handleFirestoreError(error, OperationType.WRITE, userPath);
+    handleFirestoreError(error, OperationType.WRITE, userPath, diagInfo);
   }
 
   // Sync PII-free public leaderboard entry
@@ -375,15 +376,27 @@ export async function syncCloudProfile(uid: string, state: PlayerState): Promise
     const lbRef = doc(db, 'leaderboard', uid);
     const existingLb = await getDoc(lbRef);
     if (existingLb.exists()) {
-      await updateDoc(lbRef, {
-        displayName: lbPayload.displayName,
-        avatarInitials: lbPayload.avatarInitials,
-        highestLevel: lbPayload.highestLevel,
-        totalScore: lbPayload.totalScore,
-        bestTimedScore: lbPayload.bestTimedScore,
-        pvpWins: lbPayload.pvpWins,
-        updatedAt: serverTimestamp(),
-      });
+      const lbData = existingLb.data() as Record<string, unknown>;
+      const hasValidLbCreatedAt =
+        lbData.createdAt != null &&
+        typeof (lbData.createdAt as { toMillis?: unknown }).toMillis === 'function';
+      if (hasValidLbCreatedAt && lbData.uid === uid && lbData.isPublic === true) {
+        await updateDoc(lbRef, {
+          displayName: lbPayload.displayName,
+          avatarInitials: lbPayload.avatarInitials,
+          highestLevel: lbPayload.highestLevel,
+          totalScore: lbPayload.totalScore,
+          bestTimedScore: lbPayload.bestTimedScore,
+          pvpWins: lbPayload.pvpWins,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(lbRef, {
+          ...lbPayload,
+          createdAt: hasValidLbCreatedAt ? lbData.createdAt : serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
     } else {
       await setDoc(lbRef, {
         ...lbPayload,

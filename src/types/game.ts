@@ -116,6 +116,10 @@ export interface EdgeRail {
   normalB: Vec3Int;
   /** For mode === 'face': unit tangent axis along which arrows travel bidirectionally (±axisDir) */
   axisDir?: Vec3Int;
+  /** Shared identifier linking all edge segments of a continuous full-face or full-edge golden rail */
+  spanGroup?: string;
+  /** Visual & gameplay span scope for golden edge rails */
+  spanKind?: 'single' | 'full_edge' | 'full_face';
 }
 
 export interface PuzzleLevel {

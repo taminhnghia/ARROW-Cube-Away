@@ -1181,8 +1181,15 @@ function buildPuzzleFromSpec(
   }
 
   // 1. Place Golden 2-Face Edge Wrap Rails on convex 90° exterior edges
+  // Periodically apply Golden Rails across an ENTIRE FACE (every 3rd level from Lv3+: Lv3, 6, 9, 12...)
+  // or along FULL CONTINUOUS CUBE EDGES (Lv4, 7, 10...) instead of only scattered single-arrow stubs!
   const edgeRails: EdgeRail[] = [];
   const railSet = new Set<string>();
+  const shouldUseFullFaceRail =
+    spec.railCount > 0 && (safeLevel >= 3 && safeLevel % 3 === 0);
+  const shouldUseFullEdgeRail =
+    !shouldUseFullFaceRail && spec.railCount > 0 && safeLevel >= 4 && safeLevel % 3 === 1;
+
   if (spec.railCount > 0) {
     const candidateEdges: { voxel: Vec3Int; normalA: Vec3Int; normalB: Vec3Int }[] = [];
     const seenEdge = new Set<string>();
@@ -1194,7 +1201,6 @@ function buildPuzzleFromSpec(
           const nB = AXES[j];
           if (dotV(nA, nB) !== 0) continue;
           if (voxelSet.has(voxelKey(addV(v, nB)))) continue;
-          // Ensure neither face has an immediate concave wall blocking the wrap
           const k = edgeRailKey(v, nA, nB);
           if (!seenEdge.has(k)) {
             seenEdge.add(k);
@@ -1204,22 +1210,118 @@ function buildPuzzleFromSpec(
       }
     }
 
-    const pickedEdgeVoxels = new Set<string>();
-    for (const cand of shuffle(candidateEdges)) {
-      if (edgeRails.length >= spec.railCount) break;
-      // Keep rails nicely spaced across distinct voxels so they read crisply
-      const vk = voxelKey(cand.voxel);
-      if (pickedEdgeVoxels.has(vk)) continue;
-      pickedEdgeVoxels.add(vk);
-      const rk = edgeRailKey(cand.voxel, cand.normalA, cand.normalB);
-      railSet.add(rk);
-      edgeRails.push({
-        id: `rail_${edgeRails.length}`,
-        mode: 'edge',
-        voxel: cand.voxel,
-        normalA: cand.normalA,
-        normalB: cand.normalB,
-      });
+    if (shouldUseFullFaceRail) {
+      // Group convex perimeter edges by exterior face (all 4 borders framing an entire face!)
+      const facePerimeterMap = new Map<
+        string,
+        { normal: Vec3Int; edges: { voxel: Vec3Int; normalA: Vec3Int; normalB: Vec3Int }[] }
+      >();
+      for (const nFace of AXES) {
+        const fk = dirKey(nFace);
+        const faceEdges = candidateEdges.filter(
+          (e) =>
+            (e.normalA.x === nFace.x && e.normalA.y === nFace.y && e.normalA.z === nFace.z) ||
+            (e.normalB.x === nFace.x && e.normalB.y === nFace.y && e.normalB.z === nFace.z)
+        );
+        if (faceEdges.length >= 4) {
+          facePerimeterMap.set(fk, { normal: nFace, edges: faceEdges });
+        }
+      }
+
+      const rankedFaces = shuffle(Array.from(facePerimeterMap.entries())).sort(
+        (a, b) => b[1].edges.length - a[1].edges.length
+      );
+      // Apply to 1 full face on standard showcase rounds, or 2 opposite faces on high Master/Legend rounds (Lv12+)
+      const targetFullFaces = safeLevel >= 12 && safeLevel % 6 === 0 ? 2 : 1;
+      const pickedFaces: Vec3Int[] = [];
+
+      for (const [fk, entry] of rankedFaces) {
+        if (pickedFaces.length >= targetFullFaces) break;
+        // If picking a 2nd full face, prefer the opposite face so the two golden frames don't collide on shared edges
+        if (
+          pickedFaces.length > 0 &&
+          pickedFaces.some((pf) => dotV(pf, entry.normal) === 0)
+        ) {
+          continue;
+        }
+        pickedFaces.push(entry.normal);
+        const groupId = `fullface_${fk}`;
+        for (const cand of entry.edges) {
+          const rk = edgeRailKey(cand.voxel, cand.normalA, cand.normalB);
+          if (railSet.has(rk)) continue;
+          railSet.add(rk);
+          edgeRails.push({
+            id: `rail_${edgeRails.length}`,
+            mode: 'edge',
+            voxel: cand.voxel,
+            normalA: cand.normalA,
+            normalB: cand.normalB,
+            spanGroup: groupId,
+            spanKind: 'full_face',
+          });
+        }
+      }
+    } else if (shouldUseFullEdgeRail) {
+      // Group convex edges into complete continuous cube edge lines (like classic full-edge golden rails)
+      const edgeLineMap = new Map<
+        string,
+        { voxel: Vec3Int; normalA: Vec3Int; normalB: Vec3Int }[]
+      >();
+      for (const cand of candidateEdges) {
+        const ax = crossV(cand.normalA, cand.normalB);
+        // Project voxel onto the two planes perpendicular to the edge axis to uniquely identify the line
+        const pA = dotV(cand.voxel, cand.normalA);
+        const pB = dotV(cand.voxel, cand.normalB);
+        const nKey = [dirKey(cand.normalA), dirKey(cand.normalB)].sort().join('|');
+        const lineKey = `${nKey}:${pA}:${pB}:${Math.abs(ax.x)}${Math.abs(ax.y)}${Math.abs(ax.z)}`;
+        const arr = edgeLineMap.get(lineKey) ?? [];
+        arr.push(cand);
+        edgeLineMap.set(lineKey, arr);
+      }
+
+      const fullLines = shuffle(
+        Array.from(edgeLineMap.entries()).filter(([, segs]) => segs.length >= 2)
+      );
+      const targetLines = Math.min(2, Math.max(1, Math.floor(spec.railCount / 3)));
+      let placedLines = 0;
+      for (const [lineKey, segs] of fullLines) {
+        if (placedLines >= targetLines) break;
+        const groupId = `fulledge_${placedLines}_${lineKey}`;
+        for (const cand of segs) {
+          const rk = edgeRailKey(cand.voxel, cand.normalA, cand.normalB);
+          if (railSet.has(rk)) continue;
+          railSet.add(rk);
+          edgeRails.push({
+            id: `rail_${edgeRails.length}`,
+            mode: 'edge',
+            voxel: cand.voxel,
+            normalA: cand.normalA,
+            normalB: cand.normalB,
+            spanGroup: groupId,
+            spanKind: 'full_edge',
+          });
+        }
+        placedLines++;
+      }
+    } else {
+      const pickedEdgeVoxels = new Set<string>();
+      for (const cand of shuffle(candidateEdges)) {
+        if (edgeRails.length >= spec.railCount) break;
+        // Keep single rails nicely spaced across distinct voxels so they read crisply
+        const vk = voxelKey(cand.voxel);
+        if (pickedEdgeVoxels.has(vk)) continue;
+        pickedEdgeVoxels.add(vk);
+        const rk = edgeRailKey(cand.voxel, cand.normalA, cand.normalB);
+        railSet.add(rk);
+        edgeRails.push({
+          id: `rail_${edgeRails.length}`,
+          mode: 'edge',
+          voxel: cand.voxel,
+          normalA: cand.normalA,
+          normalB: cand.normalB,
+          spanKind: 'single',
+        });
+      }
     }
   }
 
@@ -1992,9 +2094,22 @@ function buildPuzzleFromSpec(
     return usedObstacleIds.has(o.id);
   });
 
+  // Preserve entire continuous Full-Face / Full-Edge golden spans unbroken whenever any arrow uses them!
+  const activeSpanGroups = new Set<string>();
+  for (const r of edgeRails) {
+    if (r.mode !== 'face' && r.spanGroup) {
+      if (usedRailKeys.has(edgeRailKey(r.voxel, r.normalA, r.normalB))) {
+        activeSpanGroups.add(r.spanGroup);
+      }
+    }
+  }
+
   const activeEdgeRails = edgeRails.filter((r) => {
     if (r.mode === 'face') {
       return usedRailKeys.has(r.id);
+    }
+    if (r.spanGroup && activeSpanGroups.has(r.spanGroup)) {
+      return true;
     }
     return usedRailKeys.has(edgeRailKey(r.voxel, r.normalA, r.normalB));
   });
